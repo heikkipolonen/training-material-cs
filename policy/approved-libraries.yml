@@ -23,21 +23,11 @@ approved:
     approved_by: training-security-team
     approved_on: 2026-11-25
     reason: Hyväksyntärekisterin ja poikkeustiedoston lukeminen tarkastustyökalussa (tools/Checks)
-  - name: "Microsoft.NET.Test.Sdk"
-    versions: ["18.11.0"]
-    approved_by: training-security-team
-    approved_on: 2026-11-25
-    reason: Testien ajo (dotnet test)
   - name: "xunit.v3"
     versions: ["4.0.2"]
     approved_by: training-security-team
     approved_on: 2026-11-25
     reason: Testikehys tarkastussääntöjen testeille
-  - name: "xunit.runner.visualstudio"
-    versions: ["4.0.1"]
-    approved_by: training-security-team
-    approved_on: 2026-11-25
-    reason: xUnit-testien ajo dotnet testillä
   - name: "CycloneDX"
     versions: ["6.3.1"]
     approved_by: training-security-team

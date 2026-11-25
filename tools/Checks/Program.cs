@@ -1,2 +1,27 @@
-// Tarkastustyökalun komennot lisätään seuraavissa vaiheissa.
-return 0;
+// Tarkastustyökalu. Käyttö:
+//
+//   dotnet run --project tools/Checks -- <komento> [--azure-devops] [--output-dir artifacts] [polut...]
+//
+// Komennot: approved (hyväksytyt kirjastot), vulns (tunnetut haavoittuvuudet),
+// secrets (salaisuudet). Exit-koodi 0 = hyväksytty, 1 = hylätty.
+
+using Checks;
+
+if (args.Length == 0)
+{
+    Console.Error.WriteLine("Käyttö: Checks <approved|vulns|secrets> [--azure-devops] [--output-dir <kansio>] [polut...]");
+    return 2;
+}
+
+var options = CommandArgs.Parse(args[1..]);
+return args[0] switch
+{
+    "approved" => ApprovedLibraries.Execute(options),
+    _ => Unknown(args[0]),
+};
+
+static int Unknown(string command)
+{
+    Console.Error.WriteLine($"Tuntematon komento: {command}");
+    return 2;
+}
