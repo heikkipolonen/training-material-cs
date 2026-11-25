@@ -200,4 +200,28 @@ public class ApprovedLibrariesTests
         var commands = ApprovedLibraries.FormatAzureDevOps(report);
         Assert.Contains(commands, c => c.Contains("Versiota ei ole lukittu: yamldotnet (A.csproj)", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData("""<GlobalPackageReference Include="Newtonsoft.Json" Version="13.0.3" />""")]
+    [InlineData("""<PackageDownload Include="Newtonsoft.Json" Version="[13.0.3]" />""")]
+    [InlineData("""<PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />""")]
+    public void OtherPackageItemTypesAreChecked(string item)
+    {
+        var report = Check(item);
+        Assert.Equal("HYLATTY", report.Result);
+        Assert.Equal(["newtonsoft.json"], report.UnknownLibraries);
+    }
+
+    [Fact]
+    public void DefaultDiscoveryIncludesDirectoryBuildProps()
+    {
+        var dir = TempFiles.Create(new()
+        {
+            ["Directory.Build.props"] = Csproj("""<PackageReference Include="Newtonsoft.Json" Version="13.0.3" />"""),
+            ["src/App/App.csproj"] = Csproj(""),
+        });
+        var found = ApprovedLibraries.DefaultProjects(dir).Select(p => Path.GetRelativePath(dir, p).Replace('\\', '/'));
+        Assert.Contains("Directory.Build.props", found);
+        Assert.Contains("src/App/App.csproj", found);
+    }
 }

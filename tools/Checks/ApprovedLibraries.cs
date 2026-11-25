@@ -1,7 +1,8 @@
 // Tarkasta suorat riippuvuudet hyväksyttyjen kirjastojen rekisteriä vasten.
 //
-// Tarkastettavat: jokaisen projektin (*.csproj) PackageReference-paketit ja
-// .config/dotnet-tools.jsonin työkalut. Jokaisen pitää olla lukittu tarkkaan
+// Tarkastettavat: jokaisen MSBuild-tiedoston (*.csproj, Directory.Build.props/.targets,
+// Directory.Packages.props) paketit (PackageReference, GlobalPackageReference,
+// PackageDownload, PackageVersion) ja .config/dotnet-tools.jsonin työkalut. Jokaisen pitää olla lukittu tarkkaan
 // versioon, ja version pitää olla hyväksytty rekisterissä policy/approved-libraries.yml.
 // Raportit: artifacts/approved-libraries-report.txt ja .json.
 // Exit-koodi 0 = hyväksytty, 1 = hylätty.
@@ -67,12 +68,19 @@ public static partial class ApprovedLibraries
         return match.Groups[1].Value;
     }
 
-    /// <summary>Lue projektin PackageReference-paketit (Include tai Update, Version-attribuutti tai -elementti).</summary>
+    /// <summary>
+    /// MSBuild-kohteet, joilla paketti tulee projektiin: tavallinen viittaus, kaikille projekteille
+    /// yhteinen viittaus, pelkkä lataus ja keskitetty versio (Directory.Packages.props).
+    /// </summary>
+    private static readonly HashSet<string> PackageItems =
+        ["PackageReference", "GlobalPackageReference", "PackageDownload", "PackageVersion"];
+
+    /// <summary>Lue MSBuild-tiedoston paketit (Include tai Update, Version-attribuutti tai -elementti).</summary>
     public static IReadOnlyList<Requirement> ReadDirectDependencies(string csprojPath)
     {
         var document = XDocument.Load(csprojPath);
         return [.. document.Descendants()
-            .Where(e => e.Name.LocalName == "PackageReference")
+            .Where(e => PackageItems.Contains(e.Name.LocalName))
             .Select(e =>
             {
                 var name = (string?)e.Attribute("Include") ?? (string?)e.Attribute("Update") ?? "";
@@ -312,12 +320,18 @@ public static partial class ApprovedLibraries
         return AzureDevOps.FailureCommands(messages, "Tarkastus hylkäsi riippuvuudet");
     }
 
-    /// <summary>Oletuksena kaikki projektit kansioista src, tools ja tests sekä työkalumanifesti.</summary>
-    private static List<string> DefaultProjects() =>
-        [.. new[] { "src", "tools", "tests" }
-            .Where(Directory.Exists)
-            .SelectMany(dir => Directory.EnumerateFiles(dir, "*.csproj", SearchOption.AllDirectories))
-            .Where(path => !path.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
+    /// <summary>
+    /// Oletuksena kaikki MSBuild-tiedostot, joissa voi olla paketteja: projektit (*.csproj) ja
+    /// Directory.Build.props/.targets sekä Directory.Packages.props missä tahansa kansiossa.
+    /// Paketti, joka lisätään Directory.Build.propsiin, tulee kaikkiin projekteihin.
+    /// </summary>
+    public static List<string> DefaultProjects(string root = ".") =>
+        [.. Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
+            .Where(path => Path.GetFileName(path) is var name
+                && (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+                    || name is "Directory.Build.props" or "Directory.Build.targets" or "Directory.Packages.props"))
+            .Where(path => !Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)
+                .Any(part => part is "bin" or "obj" or ".git" or ".tools" or "artifacts"))
             .Order(StringComparer.Ordinal)];
 
     public static int Execute(CommandArgs args)
