@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PaivitaKohteet/PaivitaKohteet.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Checks.Tests/Checks.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/Checks/Checks.csproj" />
+  </Folder>
+</Solution>

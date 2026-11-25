@@ -1,0 +1,27 @@
+<Project>
+  <!-- Yhteiset asetukset kaikille projekteille. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Lukitustiedosto (packages.lock.json): koko riippuvuuspuu versioineen ja hasheineen. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!-- Pipelinessa (TF_BUILD) ja hookeissa (CHECKS_LOCKED) restore ei saa muuttaa lukitustiedostoa:
+         jos lukitustiedosto ei vastaa projektia, restore epäonnistuu. -->
+    <RestoreLockedMode Condition="'$(TF_BUILD)' == 'True' or '$(CHECKS_LOCKED)' == 'true'">true</RestoreLockedMode>
+
+    <!-- NuGetAudit: restore varoittaa tunnetuista haavoittuvuuksista myös transitiivisissa paketeissa.
+         Varoitukset eivät hylkää käännöstä (NU1901–NU1904), koska hylkäyksestä päättää
+         tarkastus, joka huomioi määräaikaiset poikkeukset (Checks vulns). -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+
+    <!-- SAST: .NETin omat koodianalysaattorit. Tietoturvasäännöt ovat virheitä (.editorconfig). -->
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <WarningsNotAsErrors>NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+  </PropertyGroup>
+</Project>
