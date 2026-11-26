@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "parameters": "--vulnerable --include-transitive",
+  "sources": [
+    "https://api.nuget.org/v3/index.json"
+  ],
+  "projects": [
+    {
+      "path": "/repo/src/PaivitaKohteet/PaivitaKohteet.csproj"
+    },
+    {
+      "path": "/repo/tests/Checks.Tests/Checks.Tests.csproj"
+    },
+    {
+      "path": "/repo/tools/Checks/Checks.csproj"
+    }
+  ]
+}
