@@ -41,6 +41,9 @@ public sealed class RiskInputs
 
 public sealed record SummaryRow(string Area, int? Count, string Status);
 
+/// <summary>Avoin haavoittuvuus: joko ilman poikkeusta tai poikkeus on vanhentunut.</summary>
+public sealed record VulnerabilityRow(string Name, string Version, string Id, string Severity, bool Transitive, string Note);
+
 public sealed record ExceptionRow(string Kind, string Subject, string Ticket, string Expires, string State);
 
 public sealed record ApprovalRow(string Name, IReadOnlyList<string> Versions, string? ApprovedOn, int? AgeDays, bool NeedsReview);
@@ -54,7 +57,7 @@ public sealed record RiskReportData(
     string RunDate,
     BaselineInfo? Baseline,
     IReadOnlyList<SummaryRow> Summary,
-    IReadOnlyList<Finding> Vulnerabilities,
+    IReadOnlyList<VulnerabilityRow> Vulnerabilities,
     IReadOnlyList<ExceptionRow> Exceptions,
     IReadOnlyList<ApprovalRow> Approvals,
     PackageDiff? Changes,
@@ -98,12 +101,17 @@ public static class RiskReport
         List<SuppressionRow> suppressions = [.. inputs.SuppressionsNow.Select(s =>
             new SuppressionRow(s.Key, s.Value, inputs.SuppressionsBefore is null ? null : inputs.SuppressionsBefore.GetValueOrDefault(s.Key)))];
 
+        List<VulnerabilityRow> vulnerabilities =
+        [
+            .. inputs.Vulns.Vulnerabilities.Select(v => new VulnerabilityRow(v.Name, v.Version, v.Id, v.Severity, v.Transitive, "")),
+            .. inputs.Vulns.ExpiredExceptions.Select(e => new VulnerabilityRow(e.Name, e.Version, e.Id, "–", false, $"poikkeus vanhentunut {e.Expires} ({e.Ticket})")),
+        ];
         static SummaryRow Count(string area, int n) => new(area, n, n > 0 ? "vaatii päätöksen" : "kunnossa");
         var totalNow = suppressions.Sum(s => s.Now);
         int? totalBefore = suppressions.All(s => s.Before is not null) ? suppressions.Sum(s => s.Before!.Value) : null;
         List<SummaryRow> summary =
         [
-            Count("Tunnetut haavoittuvuudet", inputs.Vulns.Vulnerabilities.Count),
+            Count("Tunnetut haavoittuvuudet", vulnerabilities.Count),
             Count("Vanhentuneet poikkeukset", exceptions.Count(e => e.State == "vanhentunut")),
             Count("Poikkeukset, jotka päättyvät 30 päivän sisällä", exceptions.Count(e => e.State == "päättyy pian")),
             Count("Hyväksynnät, jotka pitää arvioida uudelleen", approvals.Count(a => a.NeedsReview)),
@@ -117,7 +125,7 @@ public static class RiskReport
 
         return new RiskReportData(
             Reports.IsoDate(today)[..7], Reports.IsoDate(today), inputs.Baseline, summary,
-            inputs.Vulns.Vulnerabilities, exceptions, approvals, changes, suppressions, checks,
+            vulnerabilities, exceptions, approvals, changes, suppressions, checks,
             [.. checks.Where(c => c.Error is not null).Select(c => $"{c.Name}: {c.Error}")]);
     }
 
@@ -152,8 +160,8 @@ public static class RiskReport
         parts.Add(Table(["Alue", "Määrä", "Tila"], r.Summary.Select(s => (IReadOnlyList<string>)[s.Area, s.Count?.ToString(CultureInfo.InvariantCulture) ?? "–", s.Status])));
 
         parts.Add("## Tunnetut haavoittuvuudet\n");
-        parts.Add(Table(["Paketti", "Versio", "Tunniste", "Vakavuus", "Transitiivinen"],
-            r.Vulnerabilities.Select(v => (IReadOnlyList<string>)[v.Name, v.Version, v.Id, v.Severity, v.Transitive ? "kyllä" : "ei"])));
+        parts.Add(Table(["Paketti", "Versio", "Tunniste", "Vakavuus", "Transitiivinen", "Huom"],
+            r.Vulnerabilities.Select(v => (IReadOnlyList<string>)[v.Name, v.Version, v.Id, v.Severity, v.Transitive ? "kyllä" : "ei", v.Note])));
 
         parts.Add("## Poikkeukset\n");
         parts.Add(Table(["Tyyppi", "Kohde", "Tiketti", "Päättyy", "Tila"],

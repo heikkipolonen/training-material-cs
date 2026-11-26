@@ -96,4 +96,18 @@ public class RiskReportTests
         Assert.StartsWith("# Tietoturvariskien kuukausiraportti 2026-12", markdown, StringComparison.Ordinal);
         Assert.Contains("| Riski | Päätös (hyväksy / korjaa) | Omistaja | Määräpäivä |", markdown, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void VulnerabilitiesWhoseExceptionHasExpiredAreListedAndCounted()
+    {
+        var report = RiskReport.Build(Inputs(i => i.Vulns.ExpiredExceptions.Add(new ExceptionUse("minimatch", "1.0.0", "GHSA-x", "SEC-9", "2026-11-30"))));
+        Assert.Equal(2, report.Summary.Single(r => r.Area == "Tunnetut haavoittuvuudet").Count);
+        var markdown = RiskReport.FormatMarkdown(report);
+        var section = markdown[markdown.IndexOf("## Tunnetut haavoittuvuudet", StringComparison.Ordinal)..markdown.IndexOf("## Poikkeukset", StringComparison.Ordinal)];
+        Assert.Matches("minimatch.*GHSA-x.*poikkeus vanhentunut", section);
+    }
+
+    [Fact]
+    public void AnUnreadableApprovalDateIsUnknownAndNeedsReview() =>
+        Assert.Equal(((int?)null, true), RiskReport.Build(Inputs(i => i.Registry = [new RegistryEntry("x", ["1.0.0"], "25.11.2025")])).Approvals.Select(a => (a.AgeDays, a.NeedsReview)).Single());
 }

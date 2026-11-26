@@ -61,11 +61,20 @@ public static class History
         return new DateTimeOffset(utc.Year, utc.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(-1);
     }
 
-    /// <summary>Viimeisin commit ennen vertailupäivää, tai null jos sellaista ei ole. Git-virhe heittää poikkeuksen.</summary>
+    /// <summary>
+    /// Viimeisin commit ennen vertailupäivää, tai null jos sellaista ei ole. Git-virhe heittää poikkeuksen.
+    /// --first-parent: vain päähaaran historia, ei yhdistettyjen haarojen committeja, jotka eivät vielä olleet
+    /// päähaarassa vertailupäivänä. Matalassa kloonissa vanhaa historiaa ei ole, joten se on virhe.
+    /// </summary>
     public static string? BaselineCommit(string repoDir, DateTimeOffset runDate)
     {
+        if (GitOrThrow(repoDir, "rev-parse", "--is-shallow-repository").Trim() == "true")
+        {
+            throw new InvalidOperationException(
+                "matala klooni (shallow clone): vertailu edelliseen kuukauteen tarvitsee koko historian. Aseta pipelineen checkout fetchDepth: 0.");
+        }
         var before = BaselineDate(runDate).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
-        var rev = GitOrThrow(repoDir, "rev-list", "-1", $"--before={before}", "HEAD").Trim();
+        var rev = GitOrThrow(repoDir, "rev-list", "-1", "--first-parent", $"--before={before}", "HEAD").Trim();
         return rev.Length == 0 ? null : rev;
     }
 

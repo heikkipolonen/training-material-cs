@@ -132,4 +132,28 @@ public class HistoryTests
         Git(repo, null, "add", ".");
         Assert.All(History.CountSuppressions(repo, null, History.SuppressionMarkers).Values, count => Assert.Equal(0, count));
     }
+
+    [Fact]
+    public void BaselineFollowsTheMainLineNotAMergedFeatureBranch()
+    {
+        var (repo, commits) = RepoWithCommits("2026-10-20T12:00:00Z");
+        var main = Git(repo, null, "branch", "--show-current");
+        Git(repo, null, "checkout", "-q", "-b", "ominaisuus");
+        File.WriteAllText(Path.Combine(repo, "F.cs"), "var f = 1;\n");
+        Git(repo, null, "add", "F.cs");
+        Git(repo, new Dictionary<string, string> { ["GIT_AUTHOR_DATE"] = "2026-10-30T12:00:00Z", ["GIT_COMMITTER_DATE"] = "2026-10-30T12:00:00Z" }, "commit", "-q", "-m", "F");
+        Git(repo, null, "checkout", "-q", main);
+        Git(repo, new Dictionary<string, string> { ["GIT_AUTHOR_DATE"] = "2026-11-05T12:00:00Z", ["GIT_COMMITTER_DATE"] = "2026-11-05T12:00:00Z" }, "merge", "-q", "--no-ff", "-m", "M2", "ominaisuus");
+        Assert.Equal(commits[0], History.BaselineCommit(repo, new DateTimeOffset(2026, 12, 1, 6, 0, 0, TimeSpan.Zero)));
+    }
+
+    [Fact]
+    public void ShallowCloneIsAnErrorNotAMissingBaseline()
+    {
+        var (repo, _) = RepoWithCommits("2026-10-15T12:00:00Z", "2026-11-20T12:00:00Z");
+        var clone = Path.Combine(TempFiles.Create([]), "matala");
+        Git(Path.GetDirectoryName(clone)!, null, "clone", "-q", "--depth", "1", $"file://{repo}", clone);
+        var error = Assert.Throws<InvalidOperationException>(() => History.BaselineCommit(clone, new DateTimeOffset(2026, 12, 1, 6, 0, 0, TimeSpan.Zero)));
+        Assert.Contains("matala klooni", error.Message, StringComparison.Ordinal);
+    }
 }
