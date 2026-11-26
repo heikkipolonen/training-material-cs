@@ -1,0 +1,102 @@
+# CI-ajo jokaisesta main-haaraan päätyvästä muutoksesta.
+trigger:
+  branches:
+    include:
+      - main
+
+# HUOM: Azure Repos Git ei käytä YAML:n `pr:`-triggeriä. PR-ajot käynnistää
+# main-haaran Branch policy → Build validation (ks. docs/opas.md).
+# Siksi PR-triggeri on tässä tarkoituksella pois päältä, ettei se johda harhaan.
+pr: none
+
+# Yöllinen ajo main-haarasta. Uusia haavoittuvuuksia julkaistaan päivittäin,
+# joten eilen hyväksytty lukitustiedosto voi olla tänään haavoittuva, vaikka
+# kukaan ei ole muuttanut mitään. always: true = aja, vaikka koodi ei olisi
+# muuttunut edellisen ajon jälkeen. Aika on UTC.
+schedules:
+- cron: '0 3 * * *'
+  displayName: Yöllinen haavoittuvuustarkastus
+  branches:
+    include:
+      - main
+  always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  DOTNET_NOLOGO: 'true'
+
+steps:
+- checkout: self
+  clean: true
+
+# .NET SDK:n versio luetaan tiedostosta global.json, sama kuin kehittäjän koneella.
+- task: UseDotNet@2
+  displayName: Käytä .NET SDK:ta tiedostosta global.json
+  inputs:
+    useGlobalJson: true
+
+# Lukitussa tilassa (TF_BUILD on pipelinessa aina päällä, ks. Directory.Build.props)
+# restore epäonnistuu, jos lukitustiedostot eivät vastaa projekteja, ja NuGet
+# tarkistaa jokaisen paketin hashin. NuGet-paketit eivät aja koodia asennuksessa.
+- script: dotnet restore
+  displayName: Palauta paketit lukitustiedostoista
+
+# Paikalliset työkalut (CycloneDX) tiedostosta dotnet-tools.json.
+- script: dotnet tool restore
+  displayName: Palauta työkalut
+
+# Jokainen paketti ja työkalu on lukittu tarkkaan versioon, ja versio on hyväksytty.
+# --azure-devops: hylkäyksen syyt näkyvät PR:n tarkastusnäkymässä luettavina
+# virheinä, ja task merkitään epäonnistuneeksi logging-komennolla.
+- script: dotnet run --project tools/Checks -- approved --azure-devops
+  displayName: Tarkasta hyväksytyt kirjastot ja versiot
+
+- script: dotnet run --project tools/Checks -- secrets --azure-devops
+  displayName: Tarkasta salaisuudet
+
+# Analysaattorit (SAST) ajetaan käännöksen yhteydessä. Tietoturvasäännöt ovat
+# virheitä (.editorconfig), ja kaikki varoitukset ovat virheitä (Directory.Build.props).
+- script: dotnet build --no-restore
+  displayName: Käännä ja tarkasta oma koodi (SAST)
+
+# SBOM (Software Bill of Materials): tuotteen paketit standardimuodossa (CycloneDX).
+# Vain tuote (src/PaivitaKohteet), ei kehitystyökaluja eikä testejä.
+- script: dotnet CycloneDX src/PaivitaKohteet/PaivitaKohteet.csproj -o artifacts -fn sbom.json -F Json -spv 1.6
+  displayName: Luo SBOM
+
+- script: dotnet test --no-build --results-directory test-results --report-xunit-junit --report-xunit-junit-filename junit.xml
+  displayName: Testaa tarkastussäännöt
+
+- task: PublishTestResults@2
+  condition: succeededOrFailed()
+  displayName: Julkaise testitulokset
+  inputs:
+    testResultsFormat: JUnit
+    testResultsFiles: test-results/junit.xml
+    testRunTitle: Tarkastussääntöjen testit
+    failTaskOnMissingResultsFile: false
+
+# Kaikkien projektien kaikki paketit (myös transitiiviset ja kehitystyökalut)
+# tunnettuja haavoittuvuuksia vasten.
+- script: dotnet run --project tools/Checks -- vulns --azure-devops
+  displayName: Tarkasta tunnetut haavoittuvuudet
+
+# Lukitustiedostot ovat osa evidenssiä: ne kertovat tarkalleen, mitä asennettiin.
+- script: |
+    mkdir -p artifacts/lock-files
+    for f in $(git ls-files '*packages.lock.json'); do
+      mkdir -p "artifacts/lock-files/$(dirname "$f")" && cp "$f" "artifacts/lock-files/$f"
+    done
+  condition: always()
+  displayName: Lisää lukitustiedostot evidenssiin
+
+# Raportit julkaistaan myös hylätystä ajosta (condition: always()).
+- task: PublishPipelineArtifact@1
+  condition: always()
+  displayName: Julkaise auditointievidenssi
+  inputs:
+    targetPath: artifacts
+    artifact: approved-libraries-audit-evidence

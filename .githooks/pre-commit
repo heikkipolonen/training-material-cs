@@ -1,0 +1,27 @@
+#!/bin/sh
+# Tarkastukset ennen jokaista committia. Käyttöönotto: git config core.hooksPath .githooks
+# Hookin voi ohittaa (git commit --no-verify), mutta pipeline ajaa samat
+# tarkastukset uudelleen, eikä niitä voi ohittaa siellä.
+set -e
+
+checks() {
+  dotnet run --project tools/Checks -- "$@"
+}
+
+echo "== Tarkasta hyväksytyt kirjastot"
+checks approved
+
+# Lukitustiedostojen pitää vastata projekteja. Lukitussa tilassa restore
+# epäonnistuu (NU1004), jos ne eivät vastaa. Ajetaan, kun riippuvuudet muuttuvat.
+if git diff --cached --name-only | grep -qE '(\.csproj|packages\.lock\.json|Directory\.(Build|Packages)\.(props|targets)|dotnet-tools\.json)$'; then
+  echo "== Tarkasta lukitustiedostot"
+  CHECKS_LOCKED=true dotnet restore
+fi
+
+# Analysaattorit (SAST) ajetaan käännöksen yhteydessä. Tietoturvasäännöt ovat virheitä.
+echo "== Käännä ja tarkasta oma koodi (SAST)"
+dotnet build --no-restore
+
+# Salaisuudet commitoitavasta sisällöstä (git add), ei työkopiosta.
+echo "== Tarkasta salaisuudet"
+checks secrets --staged
