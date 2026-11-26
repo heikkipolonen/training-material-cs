@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    Tarkastustyökalun omat asetukset. Tämä tiedosto EI tuo juuren Directory.Build.propsia
+    (MSBuild käyttää lähintä Directory.Build.props-tiedostoa), eikä keskitettyä
+    paketinhallintaa (Directory.Packages.props) käytetä. Näin juureen lisätty paketti,
+    analysaattori tai build-skripti ei pääse tarkastustyökalun käännökseen ja voi
+    vaikuttaa tarkastuksen tulokseen. Pipeline kääntää työkalun ennen kuin tuotteen
+    paketteja palautetaan.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(TF_BUILD)' == 'True' or '$(CHECKS_LOCKED)' == 'true'">true</RestoreLockedMode>
+    <EnableNETAnalyzers>true</EnableNETAnalyzers>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

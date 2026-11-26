@@ -1,0 +1,3 @@
+<Project>
+  <!-- Tyhjä tarkoituksella: estää juuren Directory.Build.targetsin tuomisen tarkastustyökaluun. -->
+</Project>

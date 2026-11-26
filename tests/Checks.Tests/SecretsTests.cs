@@ -85,4 +85,58 @@ public class SecretsTests
         var report = await Scan("Avain.cs", $"var key = \"{FakeKey()}\";\n");
         Assert.StartsWith("##vso[task.logissue type=error;sourcepath=Avain.cs;linenumber=1]", Secrets.FormatAzureDevOps(report)[0], StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task FullScanOutsideGitIsAnErrorNotApproval()
+    {
+        var dir = TempFiles.Create(new() { ["a.cs"] = "var x = 1;\n" });
+        var report = Secrets.ScanTracked(await Binary(), dir, Config);
+        Assert.Equal(1, report.ExitCode);
+        Assert.Contains("git", report.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task FullScanWithNoTrackedFilesIsAnError()
+    {
+        var dir = TempFiles.Create([]);
+        using (var git = Process.Start(new ProcessStartInfo("git", ["init", "-q"]) { WorkingDirectory = dir })!)
+        {
+            git.WaitForExit();
+        }
+        var report = Secrets.ScanTracked(await Binary(), dir, Config);
+        Assert.Equal(1, report.ExitCode);
+    }
+
+    [Fact]
+    public async Task StagedScanOutsideGitIsAnErrorNotApproval()
+    {
+        var dir = TempFiles.Create(new() { ["a.cs"] = "var x = 1;\n" });
+        var report = Secrets.ScanStaged(await Binary(), dir, Config);
+        Assert.Equal(1, report.ExitCode);
+        Assert.Contains("git", report.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task StagedModeScansARenamedAndEditedFile()
+    {
+        var repo = TempFiles.Create([]);
+        void Git(params string[] args)
+        {
+            using var git = Process.Start(new ProcessStartInfo("git", args) { WorkingDirectory = repo, RedirectStandardOutput = true })!;
+            git.WaitForExit();
+        }
+        Git("init", "-q");
+        Git("config", "user.email", "test@example.invalid");
+        Git("config", "user.name", "Testi");
+        var body = string.Join("\n", Enumerable.Range(0, 20).Select(i => $"var x{i} = {i};"));
+        File.WriteAllText(Path.Combine(repo, "Vanha.cs"), body + "\n");
+        Git("add", "Vanha.cs");
+        Git("commit", "-q", "-m", "alku");
+        Git("mv", "Vanha.cs", "Uusi.cs");
+        File.AppendAllText(Path.Combine(repo, "Uusi.cs"), $"var key = \"{FakeKey()}\";\n");
+        Git("add", "Uusi.cs");
+
+        var report = Secrets.ScanStaged(await Binary(), repo, Config);
+        Assert.Equal("Uusi.cs", Assert.Single(report.Findings).File);
+    }
 }

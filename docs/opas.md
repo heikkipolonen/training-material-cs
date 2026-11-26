@@ -26,8 +26,8 @@ Tarkastukset ovat yhden työkalun komentoja:
 
 | Komento | Tarkastus |
 | --- | --- |
-| `dotnet run --project tools/Checks -- approved` | Paketit ja työkalut ovat hyväksyttyjä |
-| `CHECKS_LOCKED=true dotnet restore` | Lukitustiedostot vastaavat projekteja |
+| `dotnet run --project tools/Checks -- approved` | Paketit, työkalut ja MSBuild-SDK:t ovat hyväksyttyjä |
+| `dotnet run --project tools/Checks -- lock` | Jokaisella projektilla on lukitustiedosto, ja ne vastaavat projekteja |
 | `dotnet run --project tools/Checks -- vulns` | Ei tunnettuja haavoittuvuuksia (vaatii verkkoyhteyden) |
 | `dotnet run --project tools/Checks -- secrets` | Ei salaisuuksia |
 | `dotnet build` | Oman koodin tarkastus (SAST, analysaattorit) |
@@ -36,7 +36,7 @@ Tarkastukset ovat yhden työkalun komentoja:
 
 Jokainen tarkastus kirjoittaa raportin kahdesti, ihmisen luettavana ja koneluettavana: `artifacts/<tarkastus>-report.txt` ja `.json`. Exit-koodi 0 tarkoittaa hyväksyttyä ja 1 hylättyä, kuten Python-versiossa.
 
-Tarkastustyökalu (`tools/Checks`) on C#:ia, joten C#-kehittäjä ei tarvitse Pythonia.
+Tarkastustyökalu (`tools/Checks`) on C#:ia, joten C#-kehittäjä ei tarvitse Pythonia. Sillä on omat build-asetukset (`tools/Directory.Build.props`), jotta juureen lisätty paketti tai build-skripti ei pääse tarkastustyökalun käännökseen.
 
 ## Esimerkkiohjelma
 
@@ -82,7 +82,8 @@ KORJAUSOHJE: Poista riippuvuus tai dokumentoi ja hyväksytä poikkeus (policy/ap
 
 **Ero Python-versioon**
 
-- NuGet-paketti voi tulla projektiin monesta paikasta: projektitiedostosta, kaikille projekteille yhteisestä `Directory.Build.props`-tiedostosta tai pelkkänä latauksena (`PackageDownload`). Tarkastus lukee kaikki MSBuild-tiedostot ja pakettikohteet (`PackageReference`, `GlobalPackageReference`, `PackageDownload`, `PackageVersion`). Muuten paketin voisi lisätä `Directory.Build.props`iin ohi tarkastuksen.
+- NuGet-paketti voi tulla projektiin monesta paikasta: projektitiedostosta, kaikille projekteille yhteisestä `Directory.Build.props`-tiedostosta, mistä tahansa `Import`-tiedostosta, ehdon takaa tai pelkkänä latauksena (`PackageDownload`). Siksi tarkastus ei lue projektitiedostoja tekstinä, vaan kysyy MSBuildiltä, mitkä paketit projektiin lopulta tulevat (`dotnet msbuild -getItem:PackageReference ...`). Näin myös versioiden ylikirjoitukset ja kirjainkoko (`<packagereference>`) menevät oikein.
+- MSBuild-SDK (`<Project Sdk="Microsoft.Build.Traversal/4.1.0">`) on NuGet-paketti, jonka koodi ajetaan jo projektin lukemisessa, eikä se näy lukitustiedostossa. Muut kuin .NET:n omat SDK:t (`Microsoft.NET.Sdk*`) hyväksytään rekisterissä kuten paketit. Tarkastus käy SDK:t läpi ennen kuin se pyytää MSBuildiä lukemaan projektit, joten hyväksymätöntä SDK:ta ei ladata.
 - NuGet sallii liukuvat versiot (`18.*`), versiovälit (`[18.0,19.0)`) ja MSBuild-muuttujat (`$(Versio)`). Tarkastus hylkää ne kaikki.
 - Työkalut (`dotnet tool`) ovat oma riippuvuutensa: ne tarkastetaan tiedostosta `dotnet-tools.json`.
 
@@ -96,7 +97,7 @@ git config core.hooksPath .githooks
 
 | Hook | Tarkastukset |
 | --- | --- |
-| `pre-commit` | hyväksytyt kirjastot, lukitustiedostot (vain jos projekti tai lukitustiedosto muuttui), käännös ja analysaattorit, salaisuudet commitoitavasta sisällöstä |
+| `pre-commit` | hyväksytyt kirjastot, lukitustiedostot (vain jos MSBuild-tiedosto tai lukitustiedosto muuttui), käännös ja analysaattorit, salaisuudet commitoitavasta sisällöstä |
 | `pre-push` | testit, tunnetut haavoittuvuudet |
 
 Kun hyväksymätön paketti lisätään projektiin ja tiedosto commitoidaan, commit pysähtyy:
@@ -114,6 +115,7 @@ Kuten Python-versiossa, hookit ovat kehittäjän apuväline, eivät tietoturvako
 - Python-versio käyttää pre-commit-työkalua, joka on Python-paketti. Tässä hookit ovat tavallisia shell-skriptejä, ja Git löytää ne asetuksella `core.hooksPath`. Erillistä työkalua (esim. Husky.Net) ei tarvita.
 - Hook kääntää koodin, koska analysaattorit (SAST) ajetaan käännöksen yhteydessä. Ensimmäinen ajo on hitaampi, sen jälkeen hook kestää muutaman sekunnin.
 - Gitin pitää löytää `dotnet` hookin ympäristössä. Jos .NET on asennettu kotihakemistoon (`~/.dotnet`), lisää se `PATH`iin.
+- Hyväksyntä- ja lukitustarkastus katsovat hookissa työkopion tiedostoja, eivät pelkkää commitoitavaa sisältöä. Pipeline tarkastaa commitin sellaisenaan.
 
 ## 3. Versioiden lukitus
 
@@ -132,13 +134,36 @@ NuGetissä lukitus on valmiina, kun se otetaan käyttöön (`Directory.Build.pro
 | `pip install --require-hashes -r requirements.lock.txt` | `dotnet restore` lukitussa tilassa |
 | `python scripts/lock_files.py check` | `CHECKS_LOCKED=true dotnet restore` |
 
-Lukitussa tilassa restore ei muuta lukitustiedostoa. Jos projekti ja lukitustiedosto eivät vastaa toisiaan, restore epäonnistuu. Esimerkiksi kun `YamlDotNet`in versio muutetaan projektissa, mutta lukitustiedostoa ei päivitetä:
+Lukitussa tilassa restore ei muuta lukitustiedostoa. Jos projekti ja lukitustiedosto eivät vastaa toisiaan, restore epäonnistuu. Esimerkiksi kun `YamlDotNet`in versio muutetaan projektissa, mutta lukitustiedostoa ei päivitetä (`CHECKS_LOCKED=true dotnet restore`):
 
 ```text
 error NU1004: The package reference YamlDotNet version has changed from [18.1.0, ) to [18.0.0, ).
 ```
 
-Pipeline asettaa `TF_BUILD`-muuttujan automaattisesti, joten siellä lukittu tila on aina päällä. Lukitustiedosto päivitetään tavallisella `dotnet restore`lla (tai `dotnet add package`), ja muutos katselmoidaan PR:ssä.
+Pelkkä `RestoreLockedMode`-asetus ei riitä: projekti voi kytkeä sen pois, ja projekti, jolla ei ole lukitustiedostoa, palautuu ilman virhettä ja saa uuden lukitustiedoston. Siksi pipeline ja commit-hook ajavat tarkastuksen `lock`:
+
+```sh
+dotnet run --project tools/Checks -- lock
+```
+
+```text
+TARKASTUS: NuGet-lukitustiedostot
+TULOS: HYVAKSYTTY
+PUUTTUVAT_LUKITUSTIEDOSTOT: ei ole
+LUKITTU_RESTORE: onnistui
+MUUTTUNEET_LUKITUSTIEDOSTOT: ei ole
+```
+
+Se tarkastaa, että jokaisella projektilla on lukitustiedosto, ajaa `dotnet restore --locked-mode` (valitsin komennossa, joten sitä ei voi kytkeä pois projektissa) ja hylkää, jos restore muutti tai loi yhtään lukitustiedostoa. Kun repositorioon lisätään uusi projekti ilman lukitustiedostoa:
+
+```text
+TULOS: HYLATTY
+PUUTTUVAT_LUKITUSTIEDOSTOT: ./src/Uusi/Uusi.csproj
+LUKITTU_RESTORE: onnistui
+MUUTTUNEET_LUKITUSTIEDOSTOT: src/Uusi/packages.lock.json
+```
+
+Lukitustiedosto päivitetään tavallisella `dotnet restore`lla (tai `dotnet add package`), ja muutos katselmoidaan PR:ssä.
 
 ### Pakettilähteet: nuget.config
 
@@ -158,13 +183,13 @@ Pipeline asettaa `TF_BUILD`-muuttujan automaattisesti, joten siellä lukittu til
 
 ### Harjoitus: muokattu hash ja käsin lisätty paketti
 
-Muuta jonkin `packages.lock.json`-tiedoston paketin `contentHash`-arvoa ja aja `CHECKS_LOCKED=true dotnet restore`. NuGet tarkistaa paketin hashin lukitustiedostoa vasten ja hylkää sen. Kokeile samoin lisätä lukitustiedostoon käsin uusi paketti. Palauta lopuksi `git checkout -- '*packages.lock.json'`.
+Muuta jonkin `packages.lock.json`-tiedoston paketin `contentHash`-arvoa ja aja `dotnet run --project tools/Checks -- lock`. NuGetin pitäisi tarkistaa paketin hash lukitustiedostoa vasten ja hylätä se (virhekoodi `NU1403`). Kokeile samoin lisätä lukitustiedostoon käsin uusi paketti (odotettu `NU1004`). Katso tulosteesta, mitä tapahtuu. Palauta lopuksi `git checkout -- '*packages.lock.json'`.
 
 **Ero Python-versioon**
 
 - Lukitus ja sen tarkastus ovat NuGetin omia. Erillistä työkalua (uv) tai tarkastusskriptiä ei tarvita.
 - Jokaisella projektilla on oma lukitustiedosto.
-- NuGet-paketit eivät aja koodia asennuksessa (npm:n asennusskriptejä tai Pythonin build-koodia vastaavaa riskiä ei ole).
+- NuGet-paketit eivät aja koodia restoressa kuten npm:n asennusskriptit. Paketin koodia ajetaan silti jo ennen sovelluksen käynnistämistä: paketin build-skriptit (`build/*.targets`), analysaattorit ja lähdekoodigeneraattorit ajetaan käännöksessä, ja MSBuild-SDK:t jo projektin lukemisessa. Siksi paketti hyväksytään ennen kuin projekti käännetään.
 - Työkalumanifesti (`dotnet-tools.json`) lukitsee työkalun version, mutta siinä ei ole hashia. Se on tunnettu aukko.
 
 ## 4. Tunnetut haavoittuvuudet ja SBOM
@@ -180,7 +205,7 @@ HAAVOITTUVUUDET: ei ole
 KORJAUSOHJE: Ei korjaustarvetta.
 ```
 
-Tarkastus käyttää komentoa `dotnet package list --vulnerable --include-transitive`, joka tarkastaa kaikkien projektien kaikki paketit, myös transitiiviset ja kehitystyökalut. Poikkeukset luetaan tiedostosta `policy/vulnerability-exceptions.yml` GHSA-tunnisteella:
+Tarkastus käyttää komentoa `dotnet package list --vulnerable --include-transitive`, joka tarkastaa ratkaisun (`ArcGisTraining.slnx`) kaikkien projektien kaikki paketit, myös transitiiviset ja testien sekä tarkastustyökalun paketit. `dotnet tool` -työkaluja (CycloneDX) ja Betterleaksia se ei tarkasta, koska ne eivät ole projekteja. Poikkeukset luetaan tiedostosta `policy/vulnerability-exceptions.yml` GHSA-tunnisteella:
 
 ```yaml
 vulnerability_exceptions:
@@ -300,14 +325,16 @@ Lisää se esimerkkiohjelmaan esim. muodossa `var apiKey = "AAPT...";` ja yritä
 
 ## Azure DevOps
 
-`azure-pipelines.yml` ajaa samat tarkastukset samassa järjestyksessä kuin Python-version pipeline:
+`azure-pipelines.yml` ajaa samat tarkastukset kuin Python-version pipeline. Kuten Python-versiossa, paketit hyväksytään ennen kuin tuotteen paketit palautetaan:
 
-1. `dotnet restore` (lukitussa tilassa) ja `dotnet tool restore`
-2. hyväksytyt kirjastot → salaisuudet → käännös ja analysaattorit
-3. SBOM
-4. tarkastussääntöjen testit (JUnit-raportti)
-5. tunnetut haavoittuvuudet
-6. auditointievidenssi (`approved-libraries-audit-evidence`): raportit, SBOM ja lukitustiedostot
+1. tarkastustyökalun käännös (omilla asetuksillaan ja lukitussa tilassa)
+2. hyväksytyt kirjastot, työkalut ja SDK:t
+3. lukitustiedostot ja tuotteen paketit (`lock`: `dotnet restore --locked-mode`), sitten `dotnet tool restore`
+4. salaisuudet → käännös ja analysaattorit
+5. SBOM
+6. tarkastussääntöjen testit (JUnit-raportti)
+7. tunnetut haavoittuvuudet
+8. auditointievidenssi (`approved-libraries-audit-evidence`): raportit, SBOM ja lukitustiedostot
 
 Pipeline ajetaan myös joka yö kello 3 UTC (`schedules`).
 
@@ -316,7 +343,7 @@ PR-kontrolli asetetaan kuten Python-versiossa:
 1. **Repos → Branches** → `main` → **Branch policies**.
 2. Lisää pipeline pakolliseksi **Build validation** -kontrolliksi.
 3. Vaadi vähintään yksi ihmiskatselmoija.
-4. Lisää **Automatically included reviewers** -sääntö poluille `/policy/*`, `/tools/*`, `/.githooks/*`, `/azure-pipelines.yml`, `/Directory.Build.props`, `/nuget.config` ja `/global.json`, ja aseta katselmoija pakolliseksi.
+4. Lisää **Automatically included reviewers** -sääntö poluille `/policy/*`, `/tools/*`, `/.githooks/*`, `/azure-pipelines.yml`, `/global.json`, `/dotnet-tools.json`, `/.secrets-scanner.toml` sekä kaikille tiedostoille `*.props`, `*.targets`, `Directory.Build.rsp` ja `nuget.config` missä tahansa kansiossa, ja aseta katselmoija pakolliseksi. Ne kaikki vaikuttavat siihen, mitä restore ja käännös tekevät.
 
 ## Mitä tämä ei ratkaise
 

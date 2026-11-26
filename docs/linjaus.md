@@ -4,11 +4,11 @@
 
 Uuden suoran riippuvuuden (myös kehitystyökalun) pitää löytyä hyväksyttyjen kirjastojen rekisteristä hyväksytyssä versiossa tai sillä pitää olla dokumentoitu ja hyväksytty poikkeus.
 
-Jokainen asennus (restore) tehdään lukitustiedostoista lukitussa tilassa, ja NuGet tarkistaa jokaisen paketin hashin.
+Jokainen restore tehdään lukitustiedostoista lukitussa tilassa, ja NuGet tarkistaa jokaisen lukitustiedostossa olevan paketin hashin. Jokaisella projektilla on oltava lukitustiedosto.
 
 ## Tarkastussääntö
 
-Linjaus koskee kaikkia MSBuild-tiedostoja, joissa voi olla paketteja: projektit (`*.csproj`), `Directory.Build.props`, `Directory.Build.targets` ja `Directory.Packages.props`. Niistä luetaan kohteet `PackageReference`, `GlobalPackageReference`, `PackageDownload` ja `PackageVersion`. Lisäksi tarkastetaan paikallisen työkalumanifestin (`dotnet-tools.json`) työkalut. Kehitystyökalut ajetaan kehittäjän koneella ja pipeline-agentilla, joilla on pääsy lähdekoodiin, joten niiden riski on samaa luokkaa.
+Linjaus koskee jokaista pakettia, jonka MSBuild tuo projektiin (`PackageReference`, `GlobalPackageReference`, `PackageDownload`, `PackageVersion`), mistä tiedostosta tahansa (projekti, `Directory.Build.props`, `Import`). Paketit kysytään MSBuildiltä (`dotnet msbuild -getItem`), ei lueta tekstinä. Lisäksi linjaus koskee MSBuild-SDK:ita (muut kuin .NET:n omat `Microsoft.NET.Sdk*`, myös `global.json`in `msbuild-sdks`) ja paikallisen työkalumanifestin (`dotnet-tools.json`) työkaluja. Kehitystyökalut ajetaan kehittäjän koneella ja pipeline-agentilla, joilla on pääsy lähdekoodiin, joten niiden riski on samaa luokkaa.
 
 Jokaista pakettia verrataan hyväksyttyjen kirjastojen rekisteriin (`policy/approved-libraries.yml`). Nimet verrataan kirjainkoosta riippumatta. Tarkastus (`tools/Checks`, komento `approved`) hylkää, jos:
 
@@ -22,16 +22,17 @@ Jokaista pakettia verrataan hyväksyttyjen kirjastojen rekisteriin (`policy/appr
 
 `RestorePackagesWithLockFile` (`Directory.Build.props`) luo jokaiselle projektille lukitustiedoston `packages.lock.json`. Siinä on koko riippuvuuspuu, myös transitiiviset riippuvuudet, tarkkoine versioineen ja hasheineen (`contentHash`).
 
-- Pipelinessa (`TF_BUILD`) ja commit-hookissa (`CHECKS_LOCKED=true`) restore tehdään lukitussa tilassa (`RestoreLockedMode`). Jos lukitustiedosto ei vastaa projekteja, restore epäonnistuu (NU1004). Muuten PR voisi muuttaa pakettia ohi hyväksyntätarkastuksen.
+- Pipeline ja commit-hook ajavat tarkastuksen `lock`: jokaisella projektilla on lukitustiedosto, `dotnet restore --locked-mode` onnistuu, eikä restore muuttanut tai luonut lukitustiedostoja. Muuten PR voisi muuttaa pakettia ohi hyväksyntätarkastuksen.
+- Tarkastustyökalu käännetään omilla asetuksillaan (`tools/Directory.Build.props`) ennen tuotteen paketteja, ja paketit hyväksytään ennen kuin tuotteen paketit palautetaan.
 - `nuget.config` rajaa pakettilähteeksi vain nuget.orgin (`<clear/>` ja `packageSourceMapping`).
-- NuGet-paketit eivät aja koodia asennuksessa (toisin kuin npm-paketit).
+- NuGet-paketit eivät aja koodia restoressa (toisin kuin npm-paketit), mutta niiden build-skriptit, analysaattorit ja lähdekoodigeneraattorit ajetaan käännöksessä, ja MSBuild-SDK:t jo projektin lukemisessa.
 - Lukitustiedostot tallennetaan auditointievidenssiin: ne kertovat tarkalleen, mitä asennettiin.
 
 ## Haavoittuvuudet
 
 Lukitustiedostoissa ei saa olla paketteja, joissa on tunnettu haavoittuvuus.
 
-- Tarkastus (`tools/Checks`, komento `vulns`) käyttää komentoa `dotnet package list --vulnerable --include-transitive` ja koskee kaikkien projektien kaikkia paketteja, myös transitiivisia ja kehitystyökaluja.
+- Tarkastus (`tools/Checks`, komento `vulns`) käyttää komentoa `dotnet package list --vulnerable --include-transitive` ja koskee ratkaisun kaikkien projektien kaikkia paketteja, myös transitiivisia. `dotnet tool` -työkaluja ja Betterleaksia se ei tarkasta.
 - Tarkastus ajetaan pre-push-hookina, jokaisessa PR:ssä ja joka yö `main`-haarasta. Lisäksi restore varoittaa haavoittuvuuksista (NuGetAudit), mutta hylkäyksestä päättää tarkastus, koska se huomioi poikkeukset.
 - Kun `main`-haarassa on tunnettu haavoittuvuus, myös siihen liittymättömät pushit ja PR:t hylätään, kunnes se on korjattu tai hyväksytty poikkeuksella.
 - Ensisijainen korjaus on päivittää paketti korjattuun versioon.
@@ -73,5 +74,6 @@ Git-hookit ovat kehittäjän apuväline, eivät tietoturvakontrolli: ne voi jät
 - SAST ja salaisuuksien tunnistus löytävät vain tunnettuja malleja.
 - Salaisuuksien tarkastus katsoo vain nykyisiä tiedostoja, ei git-historiaa.
 - Versioita verrataan merkkijonoina.
-- Pull requestin muutokset tiedostoihin `azure-pipelines.yml`, `Directory.Build.props`, `nuget.config`, `global.json` ja `tools/secret-scanner.json` vaikuttavat pipelinen toimintaan. Niille kannattaa asettaa pakollinen katselmoija.
+- `PackageDownload`-paketit ja työkalut eivät ole lukitustiedostoissa, joten niiden hashia ei tarkisteta.
+- Pull requestin muutokset tiedostoihin `azure-pipelines.yml`, `global.json`, `dotnet-tools.json`, `tools/` sekä kaikkiin `*.props`-, `*.targets`-, `Directory.Build.rsp`- ja `nuget.config`-tiedostoihin vaikuttavat pipelinen toimintaan. Niille kannattaa asettaa pakollinen katselmoija.
 - Lista on vain koulutusprototyyppi, ei virallinen hyväksyntälista.

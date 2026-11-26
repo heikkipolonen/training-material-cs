@@ -110,9 +110,41 @@ public static class Secrets
     /// kansioon Gitin indeksistä (git show :polku). Nimet luetaan nollamerkillä eroteltuina,
     /// joten ä, ö ja välilyönnit toimivat.
     /// </summary>
+    private static SecretsReport ErrorReport(string error) => new()
+    {
+        Error = error,
+        Remediation = "Korjaa virhe ja aja tarkastus uudelleen. Tarkastus ei voi hyväksyä, jos se ei näe tiedostoja.",
+    };
+
+    /// <summary>Tarkasta kaikki versionhallinnassa olevat tiedostot. Git-virhe tai nolla tiedostoa on virhe, ei hyväksyntä.</summary>
+    public static SecretsReport ScanTracked(string binary, string repoDir, string configPath)
+    {
+        var (exitCode, list, stderr) = RunProcess("git", ["ls-files", "-z"], repoDir);
+        if (exitCode != 0)
+        {
+            return ErrorReport($"git ls-files epäonnistui: {stderr.Trim()}");
+        }
+        var files = list.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Select(path => Path.Combine(repoDir, path))
+            .Where(File.Exists)
+            .ToList();
+        return files.Count == 0
+            ? ErrorReport("Versionhallinnassa ei ole yhtään tarkastettavaa tiedostoa")
+            : Run(binary, files, configPath, repoDir);
+    }
+
+    /// <summary>
+    /// Tarkasta commitoitava sisältö (staged), ei työkopiota. Tiedostot kirjoitetaan väliaikaiseen
+    /// kansioon Gitin indeksistä (git show :polku). Nimet luetaan nollamerkillä eroteltuina,
+    /// joten ä, ö ja välilyönnit toimivat. Uudelleennimetyt tiedostot ovat mukana (--no-renames).
+    /// </summary>
     public static SecretsReport ScanStaged(string binary, string repoDir, string configPath)
     {
-        var (_, list, _) = RunProcess("git", ["diff", "--cached", "--name-only", "-z", "--diff-filter=ACM"], repoDir);
+        var (exitCode, list, stderr) = RunProcess("git", ["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=d"], repoDir);
+        if (exitCode != 0)
+        {
+            return ErrorReport($"git diff --cached epäonnistui: {stderr.Trim()}");
+        }
         var staged = list.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var tempDir = Directory.CreateTempSubdirectory("staged-").FullName;
         try
@@ -131,6 +163,10 @@ public static class Secrets
                     git.StandardOutput.BaseStream.CopyTo(output);
                 }
                 git.WaitForExit();
+                if (git.ExitCode != 0)
+                {
+                    return ErrorReport($"git show :{path} epäonnistui");
+                }
                 files.Add(target);
             }
             return Run(binary, files, configPath, tempDir);
@@ -177,17 +213,15 @@ public static class Secrets
         return AzureDevOps.FailureCommands(issues, "Salaisuustarkastus hylkäsi muutoksen");
     }
 
-    private static List<string> TrackedFiles() =>
-        [.. RunProcess("git", ["ls-files", "-z"]).Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(File.Exists)];
-
     public static async Task<int> Execute(CommandArgs args)
     {
         var binary = await SecretScanner.Install(
             Path.Combine("tools", "secret-scanner.json"), ".tools", SecretScanner.CurrentPlatform(), SecretScanner.Download).ConfigureAwait(false);
         var cwd = Environment.CurrentDirectory;
-        var report = args.Options.ContainsKey("staged")
-            ? ScanStaged(binary, cwd, Path.GetFullPath(ConfigFile))
-            : Run(binary, args.Positional.Count > 0 ? args.Positional : TrackedFiles(), ConfigFile, cwd);
+        var config = Path.GetFullPath(ConfigFile);
+        var report = args.Options.ContainsKey("staged") ? ScanStaged(binary, cwd, config)
+            : args.Positional.Count > 0 ? Run(binary, args.Positional, config, cwd)
+            : ScanTracked(binary, cwd, config);
         var text = FormatText(report);
         Reports.Write(args.OutputDir, ReportBasename, text, report);
         Console.Write(text);

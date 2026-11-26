@@ -15,7 +15,7 @@
 # joten tuotteella ei ole hyväksyttäviä paketteja.
 
 approved:
-  # Kehitystyökalut (tools/, tests/ ja .config/dotnet-tools.json). Sama linjaus
+  # Kehitystyökalut (tools/, tests/ ja dotnet-tools.json). Sama linjaus
   # koskee myös niitä: työkalu ajetaan kehittäjän koneella ja pipeline-agentilla,
   # ja sillä on pääsy lähdekoodiin.
   - name: "YamlDotNet"
@@ -32,7 +32,7 @@ approved:
     versions: ["6.3.1"]
     approved_by: training-security-team
     approved_on: 2026-11-25
-    reason: SBOM (CycloneDX) .NET-projektista (dotnet tool, .config/dotnet-tools.json)
+    reason: SBOM (CycloneDX) .NET-projektista (dotnet tool, dotnet-tools.json)
 
   # Ladattavat ohjelmat (eivät ole NuGet-paketteja). Versio ja tarkistussummat on
   # lukittu tiedostoon tools/secret-scanner.json.

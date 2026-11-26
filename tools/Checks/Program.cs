@@ -2,7 +2,7 @@
 //
 //   dotnet run --project tools/Checks -- <komento> [--azure-devops] [--output-dir artifacts] [polut...]
 //
-// Komennot: approved (hyväksytyt kirjastot), vulns (tunnetut haavoittuvuudet),
+// Komennot: approved (hyväksytyt kirjastot), lock (lukitustiedostot), vulns (tunnetut haavoittuvuudet),
 // secrets (salaisuudet). Exit-koodi 0 = hyväksytty, 1 = hylätty.
 
 using Checks;
@@ -17,6 +17,7 @@ var options = CommandArgs.Parse(args[1..]);
 return args[0] switch
 {
     "approved" => ApprovedLibraries.Execute(options),
+    "lock" => LockFiles.Execute(options),
     "vulns" => Vulnerabilities.Execute(options),
     "secrets" => await Secrets.Execute(options),
     _ => Unknown(args[0]),

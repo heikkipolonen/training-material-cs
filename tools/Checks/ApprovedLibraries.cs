@@ -1,12 +1,19 @@
 // Tarkasta suorat riippuvuudet hyväksyttyjen kirjastojen rekisteriä vasten.
 //
-// Tarkastettavat: jokaisen MSBuild-tiedoston (*.csproj, Directory.Build.props/.targets,
-// Directory.Packages.props) paketit (PackageReference, GlobalPackageReference,
-// PackageDownload, PackageVersion) ja työkalumanifestin (dotnet-tools.json) työkalut. Jokaisen pitää olla lukittu tarkkaan
+// Tarkastettavat:
+// 1. MSBuild-SDK:t (Project Sdk="...", <Sdk>, <Import Sdk="...">, global.jsonin msbuild-sdks).
+//    SDK on NuGet-paketti, jonka koodi ajetaan jo projektin lukemisessa. Muut kuin .NET:n omat
+//    SDK:t (Microsoft.NET.Sdk*) hyväksytään kuten paketit. Tämä tarkastetaan ensin, eikä
+//    projekteja lueta MSBuildillä, jos jokin SDK on hyväksymätön.
+// 2. Työkalumanifestin (dotnet-tools.json) työkalut.
+// 3. Projektien paketit (PackageReference, GlobalPackageReference, PackageDownload,
+//    PackageVersion) sellaisina kuin MSBuild ne näkee (dotnet msbuild -getItem). Näin mukana ovat
+//    myös Directory.Build.props, Import-tiedostot, ehdot ja versioiden ylikirjoitukset. Jokaisen pitää olla lukittu tarkkaan
 // versioon, ja version pitää olla hyväksytty rekisterissä policy/approved-libraries.yml.
 // Raportit: artifacts/approved-libraries-report.txt ja .json.
 // Exit-koodi 0 = hyväksytty, 1 = hylätty.
 
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -68,27 +75,112 @@ public static partial class ApprovedLibraries
         return match.Groups[1].Value;
     }
 
-    /// <summary>
-    /// MSBuild-kohteet, joilla paketti tulee projektiin: tavallinen viittaus, kaikille projekteille
-    /// yhteinen viittaus, pelkkä lataus ja keskitetty versio (Directory.Packages.props).
-    /// </summary>
-    private static readonly HashSet<string> PackageItems =
+    /// <summary>MSBuild-kohteet, joilla paketti tulee projektiin.</summary>
+    private static readonly string[] PackageItems =
         ["PackageReference", "GlobalPackageReference", "PackageDownload", "PackageVersion"];
 
-    /// <summary>Lue MSBuild-tiedoston paketit (Include tai Update, Version-attribuutti tai -elementti).</summary>
-    public static IReadOnlyList<Requirement> ReadDirectDependencies(string csprojPath)
+    private static readonly string[] ProjectExtensions = [".csproj", ".fsproj", ".vbproj", ".proj"];
+    private static readonly string[] MsBuildExtensions = [.. ProjectExtensions, ".props", ".targets"];
+
+    private static bool HasExtension(string path, IEnumerable<string> extensions) =>
+        extensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsBuiltInSdk(string name) =>
+        name.StartsWith("microsoft.net.sdk", StringComparison.OrdinalIgnoreCase);
+
+    private static string? Attr(XElement element, string name) =>
+        element.Attributes().FirstOrDefault(a => a.Name.LocalName.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value;
+
+    /// <summary>MSBuild-tiedoston SDK:t, paitsi .NET:n omat (Microsoft.NET.Sdk*). Nimet ja versiot kuten paketeilla.</summary>
+    public static IReadOnlyList<Requirement> ReadSdks(string msbuildPath)
     {
-        var document = XDocument.Load(csprojPath);
-        return [.. document.Descendants()
-            .Where(e => PackageItems.Contains(e.Name.LocalName))
-            .Select(e =>
+        var document = XDocument.Load(msbuildPath);
+        var sdks = new List<(string Name, string? Version)>();
+        foreach (var element in document.Descendants())
+        {
+            var local = element.Name.LocalName;
+            if (local.Equals("Project", StringComparison.OrdinalIgnoreCase) && Attr(element, "Sdk") is { } list)
             {
-                var name = (string?)e.Attribute("Include") ?? (string?)e.Attribute("Update") ?? "";
-                var version = (string?)e.Attribute("Version")
-                    ?? e.Elements().FirstOrDefault(c => c.Name.LocalName == "Version")?.Value;
-                return new Requirement(Normalize(name), Exact(version));
-            })
-            .Where(r => r.Name.Length > 0)];
+                // Sdk="Nimi/Versio;Toinen"
+                foreach (var item in list.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var parts = item.Split('/', 2);
+                    sdks.Add((parts[0], parts.Length > 1 ? parts[1] : null));
+                }
+            }
+            else if (local.Equals("Sdk", StringComparison.OrdinalIgnoreCase) && Attr(element, "Name") is { } sdkName)
+            {
+                sdks.Add((sdkName, Attr(element, "Version")));
+            }
+            else if (local.Equals("Import", StringComparison.OrdinalIgnoreCase) && Attr(element, "Sdk") is { } importSdk)
+            {
+                sdks.Add((importSdk, Attr(element, "Version")));
+            }
+        }
+        return [.. sdks.Where(s => !IsBuiltInSdk(s.Name)).Select(s => new Requirement(Normalize(s.Name), Exact(s.Version)))];
+    }
+
+    /// <summary>global.jsonin msbuild-sdks: SDK-paketit, joiden versio on lukittu global.jsonissa.</summary>
+    public static IReadOnlyList<Requirement> ReadGlobalJsonSdks(string path)
+    {
+        using var json = JsonDocument.Parse(File.ReadAllText(path));
+        if (!json.RootElement.TryGetProperty("msbuild-sdks", out var sdks))
+        {
+            return [];
+        }
+        return [.. sdks.EnumerateObject()
+            .Where(sdk => !IsBuiltInSdk(sdk.Name))
+            .Select(sdk => new Requirement(Normalize(sdk.Name), Exact(sdk.Value.GetString())))];
+    }
+
+    /// <summary>
+    /// Projektin paketit sellaisina kuin MSBuild ne näkee: dotnet msbuild -getItem lukee projektin,
+    /// sen Import-tiedostot ja Directory.Build.props/.targetsin, ja palauttaa lopulliset kohteet.
+    /// </summary>
+    public static IReadOnlyList<Requirement> EvaluateProject(string projectPath)
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in new[] { "msbuild", Path.GetFullPath(projectPath), "-nologo" }.Concat(PackageItems.Select(i => $"-getItem:{i}")))
+        {
+            start.ArgumentList.Add(arg);
+        }
+        using var process = Process.Start(start) ?? throw new InvalidDataException("dotnet ei käynnistynyt");
+        var stderr = process.StandardError.ReadToEndAsync();
+        var stdout = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            var reason = (stdout + stderr.Result).Trim();
+            throw new InvalidDataException($"MSBuild ei voinut lukea projektia: {reason[..Math.Min(reason.Length, 400)]}");
+        }
+
+        using var json = JsonDocument.Parse(stdout);
+        var requirements = new List<Requirement>();
+        if (!json.RootElement.TryGetProperty("Items", out var items))
+        {
+            return requirements;
+        }
+        foreach (var itemType in items.EnumerateObject())
+        {
+            foreach (var item in itemType.Value.EnumerateArray())
+            {
+                var name = item.GetProperty("Identity").GetString() ?? "";
+                // Metatietojen nimissä kirjainkoolla ei ole merkitystä (Version = version).
+                var version = item.EnumerateObject()
+                    .FirstOrDefault(m => m.Name.Equals("Version", StringComparison.OrdinalIgnoreCase)).Value;
+                var text = version.ValueKind == JsonValueKind.String ? version.GetString() : null;
+                if (name.Length > 0)
+                {
+                    requirements.Add(new Requirement(Normalize(name), Exact(string.IsNullOrEmpty(text) ? null : text)));
+                }
+            }
+        }
+        return requirements;
     }
 
     /// <summary>Lue paikallisen työkalumanifestin (.config/dotnet-tools.json) työkalut.</summary>
@@ -182,26 +274,64 @@ public static partial class ApprovedLibraries
             return Reject(error.Message, "Korjaa rekisteritiedoston virhe.");
         }
 
-        var all = new SortedDictionary<string, Requirement>(StringComparer.Ordinal);
-        foreach (var path in paths.Append(toolManifest).OfType<string>())
+        var files = paths.Append(toolManifest).OfType<string>().ToList();
+
+        // Vaihe 1: SDK:t ja työkalut ilman MSBuildin suorittamista.
+        var phase1 = new SortedDictionary<string, Requirement>(StringComparer.Ordinal);
+        var dependencies = new Dictionary<string, List<Requirement>>();
+        foreach (var path in files)
         {
-            IReadOnlyList<Requirement> dependencies;
             try
             {
-                dependencies = path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ReadTools(path) : ReadDirectDependencies(path);
+                var found = Path.GetFileName(path).Equals("global.json", StringComparison.OrdinalIgnoreCase) ? ReadGlobalJsonSdks(path)
+                    : path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? ReadTools(path)
+                    : HasExtension(path, MsBuildExtensions) ? ReadSdks(path)
+                    : throw new InvalidDataException($"Tuntematon tiedostotyyppi: {path}");
+                dependencies[path] = [.. found];
+                foreach (var requirement in found)
+                {
+                    phase1[$"{requirement.Name}@{requirement.Version}"] = requirement;
+                }
             }
-            catch (Exception error) when (error is System.Xml.XmlException or JsonException)
+            catch (Exception error) when (error is System.Xml.XmlException or JsonException or InvalidDataException)
             {
                 return Reject($"{path}: {error.Message}", "Korjaa tiedoston muoto.");
             }
-            report.Dependencies[path] = [.. dependencies.Select(d => $"{d.Name}@{d.Version ?? "?"}")];
-            foreach (var dependency in dependencies)
-            {
-                all[$"{dependency.Name}@{dependency.Version}"] = dependency;
-            }
+        }
+        foreach (var requirement in phase1.Values)
+        {
+            Evaluate(requirement, policy, Reports.IsoDate(today), report);
         }
 
-        foreach (var requirement in all.Values)
+        // Vaihe 2: projektien paketit MSBuildin näkemänä. Ei, jos vaihe 1 hylkäsi:
+        // hyväksymätöntä SDK:ta ei saa ladata eikä ajaa.
+        var phase1Rejected = report.UnknownLibraries.Count + report.UnpinnedLibraries.Count
+            + report.UnapprovedVersions.Count + report.ExpiredExceptions.Count > 0;
+        var all = new SortedDictionary<string, Requirement>(StringComparer.Ordinal);
+        if (!phase1Rejected)
+        {
+            foreach (var path in files.Where(p => HasExtension(p, ProjectExtensions)))
+            {
+                try
+                {
+                    var evaluated = EvaluateProject(path);
+                    dependencies[path].AddRange(evaluated);
+                    foreach (var requirement in evaluated)
+                    {
+                        all[$"{requirement.Name}@{requirement.Version}"] = requirement;
+                    }
+                }
+                catch (Exception error) when (error is InvalidDataException or JsonException)
+                {
+                    return Reject($"{path}: {error.Message}", "Korjaa projektitiedosto.");
+                }
+            }
+        }
+        foreach (var (path, found) in dependencies)
+        {
+            report.Dependencies[path] = [.. found.Select(d => $"{d.Name}@{d.Version ?? "?"}").Distinct()];
+        }
+        foreach (var requirement in all.Values.Where(r => !phase1.ContainsKey($"{r.Name}@{r.Version}")))
         {
             Evaluate(requirement, policy, Reports.IsoDate(today), report);
         }
@@ -321,19 +451,15 @@ public static partial class ApprovedLibraries
     }
 
     /// <summary>
-    /// Oletuksena kaikki MSBuild-tiedostot, joissa voi olla paketteja: projektit (*.csproj) ja
-    /// Directory.Build.props/.targets, Directory.Packages.props ja työkalumanifestit (dotnet-tools.json).
-    /// Paketti, joka lisätään Directory.Build.propsiin, tulee kaikkiin projekteihin.
+    /// Oletuksena kaikki MSBuild-tiedostot (*.csproj, *.fsproj, *.vbproj, *.proj, *.props, *.targets),
+    /// global.json ja työkalumanifestit (dotnet-tools.json) missä tahansa kansiossa.
     /// </summary>
     public static List<string> DefaultProjects(string root = ".") =>
         [.. Directory.EnumerateFiles(root, "*.*", SearchOption.AllDirectories)
-            .Where(path => Path.GetFileName(path) is var name
-                && (name.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
-                    || name is "Directory.Build.props" or "Directory.Build.targets" or "Directory.Packages.props"
-                    // Työkalumanifesti: .NET 10 luo sen juureen, vanhemmat versiot kansioon .config.
-                    || name is "dotnet-tools.json"))
+            .Where(path => HasExtension(path, MsBuildExtensions)
+                || Path.GetFileName(path) is "global.json" or "dotnet-tools.json")
             .Where(path => !Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar)
-                .Any(part => part is "bin" or "obj" or ".git" or ".tools" or "artifacts" or ".superpowers"))
+                .Any(part => part is "bin" or "obj" or ".git" or ".tools" or "artifacts"))
             .Order(StringComparer.Ordinal)];
 
     public static int Execute(CommandArgs args)

@@ -40,8 +40,8 @@ dotnet run --project src/PaivitaKohteet
 
 | Komento | Tarkastus |
 | --- | --- |
-| `dotnet run --project tools/Checks -- approved` | Paketit ja työkalut ovat hyväksyttyjä ja lukittu tarkkaan versioon |
-| `CHECKS_LOCKED=true dotnet restore` | Lukitustiedostot vastaavat projekteja |
+| `dotnet run --project tools/Checks -- approved` | Paketit, työkalut ja MSBuild-SDK:t ovat hyväksyttyjä ja lukittu tarkkaan versioon |
+| `dotnet run --project tools/Checks -- lock` | Jokaisella projektilla on lukitustiedosto, ja ne vastaavat projekteja |
 | `dotnet run --project tools/Checks -- vulns` | Ei tunnettuja haavoittuvuuksia |
 | `dotnet run --project tools/Checks -- secrets` | Versionhallinnassa ei ole salaisuuksia |
 | `dotnet build` | Oman koodin tarkastus (SAST, analysaattorit) |
@@ -59,7 +59,8 @@ dotnet run --project src/PaivitaKohteet
 | `global.json` | .NET SDK -versio ja testiajuri |
 | `dotnet-tools.json` | Paikalliset työkalut (CycloneDX) |
 | `**/packages.lock.json` | Lukitustiedostot: koko riippuvuuspuu versioineen ja hasheineen |
-| `tools/Checks/` | Tarkastustyökalu: `approved`, `vulns`, `secrets` |
+| `tools/Checks/` | Tarkastustyökalu: `approved`, `lock`, `vulns`, `secrets` |
+| `tools/Directory.Build.props` | Tarkastustyökalun omat build-asetukset (eivät tuo juuren asetuksia) |
 | `tools/secret-scanner.json` | Betterleaksin lukittu versio ja tarkistussummat |
 | `.secrets-scanner.toml` | Salaisuustarkastuksen asetukset ja ArcGIS-avaimen sääntö |
 | `.githooks/` | Git-hookit: tarkastukset commitissa, testit ja haavoittuvuudet pushissa |
@@ -69,7 +70,7 @@ dotnet run --project src/PaivitaKohteet
 
 ## Oman projektin pohjaksi
 
-1. Kopioi repository (tai sen tiedostot `Directory.Build.props`, `.editorconfig`, `nuget.config`, `global.json`, `policy/`, `tools/`, `.githooks/`, `.secrets-scanner.toml` ja `azure-pipelines.yml`) uuteen projektiin.
+1. Kopioi repository (tai sen tiedostot `Directory.Build.props`, `.editorconfig`, `nuget.config`, `global.json`, `dotnet-tools.json`, `policy/`, `tools/`, `tests/`, `.githooks/`, `.secrets-scanner.toml` ja `azure-pipelines.yml`) uuteen projektiin.
 2. Lisää projektisi paketit rekisteriin `policy/approved-libraries.yml`.
 3. Aja `dotnet restore` (luo lukitustiedostot) ja tarkastukset.
 4. Luo Azure DevOpsissa pipeline tiedostosta `azure-pipelines.yml` ja aseta PR-kontrolli (ks. [opas](docs/opas.md#azure-devops)).

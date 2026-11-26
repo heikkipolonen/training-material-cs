@@ -38,23 +38,31 @@ steps:
   inputs:
     useGlobalJson: true
 
-# Lukitussa tilassa (TF_BUILD on pipelinessa aina päällä, ks. Directory.Build.props)
-# restore epäonnistuu, jos lukitustiedostot eivät vastaa projekteja, ja NuGet
-# tarkistaa jokaisen paketin hashin. NuGet-paketit eivät aja koodia asennuksessa.
-- script: dotnet restore
-  displayName: Palauta paketit lukitustiedostoista
+# Tarkastustyökalu käännetään ensin ja erikseen. Sillä on omat asetukset
+# (tools/Directory.Build.props), joten tuotteen paketit tai juuren build-asetukset
+# eivät pääse sen käännökseen. Sen omat paketit palautetaan lukitussa tilassa.
+- script: dotnet restore tools/Checks --locked-mode && dotnet build tools/Checks --no-restore
+  displayName: Käännä tarkastustyökalu
+
+# Jokainen paketti, työkalu ja MSBuild-SDK on lukittu tarkkaan versioon, ja versio
+# on hyväksytty. Ajetaan ennen tuotteen pakettien palautusta.
+# --azure-devops: hylkäyksen syyt näkyvät PR:n tarkastusnäkymässä luettavina
+# virheinä, ja task merkitään epäonnistuneeksi logging-komennolla.
+- script: dotnet run --project tools/Checks --no-build -- approved --azure-devops
+  displayName: Tarkasta hyväksytyt kirjastot ja versiot
+
+# Lukitustiedostot: jokaisella projektilla on packages.lock.json, `dotnet restore
+# --locked-mode` onnistuu (lukitustiedostot vastaavat projekteja ja jokaisen paketin
+# hash tarkistetaan), eikä restore muuttanut tai luonut yhtään lukitustiedostoa.
+# Valitsin --locked-mode on komennossa, joten sitä ei voi kytkeä pois projektissa.
+- script: dotnet run --project tools/Checks --no-build -- lock --azure-devops
+  displayName: Palauta paketit ja tarkasta lukitustiedostot
 
 # Paikalliset työkalut (CycloneDX) tiedostosta dotnet-tools.json.
 - script: dotnet tool restore
   displayName: Palauta työkalut
 
-# Jokainen paketti ja työkalu on lukittu tarkkaan versioon, ja versio on hyväksytty.
-# --azure-devops: hylkäyksen syyt näkyvät PR:n tarkastusnäkymässä luettavina
-# virheinä, ja task merkitään epäonnistuneeksi logging-komennolla.
-- script: dotnet run --project tools/Checks -- approved --azure-devops
-  displayName: Tarkasta hyväksytyt kirjastot ja versiot
-
-- script: dotnet run --project tools/Checks -- secrets --azure-devops
+- script: dotnet run --project tools/Checks --no-build -- secrets --azure-devops
   displayName: Tarkasta salaisuudet
 
 # Analysaattorit (SAST) ajetaan käännöksen yhteydessä. Tietoturvasäännöt ovat
@@ -79,9 +87,9 @@ steps:
     testRunTitle: Tarkastussääntöjen testit
     failTaskOnMissingResultsFile: false
 
-# Kaikkien projektien kaikki paketit (myös transitiiviset ja kehitystyökalut)
-# tunnettuja haavoittuvuuksia vasten.
-- script: dotnet run --project tools/Checks -- vulns --azure-devops
+# Ratkaisun kaikkien projektien kaikki paketit (myös transitiiviset) tunnettuja
+# haavoittuvuuksia vasten. dotnet tool -työkaluja tämä ei tarkasta.
+- script: dotnet run --project tools/Checks --no-build -- vulns --azure-devops
   displayName: Tarkasta tunnetut haavoittuvuudet
 
 # Lukitustiedostot ovat osa evidenssiä: ne kertovat tarkalleen, mitä asennettiin.

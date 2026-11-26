@@ -25,6 +25,9 @@ public class ApprovedLibrariesTests
 
     private static string Csproj(string items) => $"""
         <Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup>
+            <TargetFramework>net10.0</TargetFramework>
+          </PropertyGroup>
           <ItemGroup>
         {items}
           </ItemGroup>
@@ -89,13 +92,118 @@ public class ApprovedLibrariesTests
     }
 
     [Fact]
-    public void ReadsUpdateAttributeAndVersionChildElement()
+    public void ReadsUpdatedVersionAndVersionChildElement()
     {
         var report = Check("""
+            <PackageReference Include="YamlDotNet" Version="18.1.0" />
             <PackageReference Update="YamlDotNet" Version="17.0.0" />
             <PackageReference Include="xunit.v3"><Version>4.0.1</Version></PackageReference>
             """);
         Assert.Equal(["xunit.v3", "yamldotnet"], report.UnapprovedVersions.Select(u => u.Name).Order());
+    }
+
+    [Fact]
+    public void LowercaseItemTypeIsChecked()
+    {
+        var report = Check("""<packagereference Include="Newtonsoft.Json" Version="13.0.3" />""");
+        Assert.Equal(["newtonsoft.json"], report.UnknownLibraries);
+    }
+
+    [Fact]
+    public void RepeatedVersionUsesTheValueMsBuildUses()
+    {
+        var report = Check("""
+            <PackageReference Include="YamlDotNet">
+              <Version>18.1.0</Version>
+              <Version Condition="'true' == 'true'">16.0.0</Version>
+            </PackageReference>
+            """);
+        Assert.Equal("16.0.0", Assert.Single(report.UnapprovedVersions).Version);
+    }
+
+    [Fact]
+    public void VersionChildElementOverridesAttribute()
+    {
+        var report = Check("""<PackageReference Include="YamlDotNet" Version="18.1.0"><version>16.0.0</version></PackageReference>""");
+        Assert.Equal("16.0.0", Assert.Single(report.UnapprovedVersions).Version);
+    }
+
+    [Fact]
+    public void PackageFromImportedFileIsChecked()
+    {
+        var dir = TempFiles.Create(new()
+        {
+            ["build/deps.props"] = """<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="13.0.3" /></ItemGroup></Project>""",
+            ["src/App/App.csproj"] = """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <Import Project="../../build/deps.props" />
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+                </Project>
+                """,
+            ["policy.yml"] = Policy,
+        });
+        var report = ApprovedLibraries.Run([Path.Combine(dir, "src/App/App.csproj")], null, Path.Combine(dir, "policy.yml"), Today);
+        Assert.Equal(["newtonsoft.json"], report.UnknownLibraries);
+    }
+
+    [Theory]
+    [InlineData("""<Project Sdk="Microsoft.Build.Traversal/4.1.0"></Project>""")]
+    [InlineData("""<Project><Sdk Name="Microsoft.Build.NoTargets" Version="3.7.0" /></Project>""")]
+    [InlineData("""<Project><Import Project="Sdk.props" Sdk="Evil.Sdk" Version="1.0.0" /></Project>""")]
+    public void UnapprovedMsBuildSdkIsRejectedWithoutEvaluatingIt(string project)
+    {
+        var dir = TempFiles.Create(new() { ["x.proj"] = project, ["policy.yml"] = Policy });
+        var report = ApprovedLibraries.Run([Path.Combine(dir, "x.proj")], null, Path.Combine(dir, "policy.yml"), Today);
+        Assert.Equal("HYLATTY", report.Result);
+        Assert.Single(report.UnknownLibraries);
+    }
+
+    [Fact]
+    public void MsBuildSdkInGlobalJsonIsRejected()
+    {
+        var dir = TempFiles.Create(new()
+        {
+            ["global.json"] = """{"msbuild-sdks":{"Microsoft.Build.Traversal":"4.1.0"}}""",
+            ["policy.yml"] = Policy,
+        });
+        var report = ApprovedLibraries.Run([Path.Combine(dir, "global.json")], null, Path.Combine(dir, "policy.yml"), Today);
+        Assert.Equal(["microsoft.build.traversal"], report.UnknownLibraries);
+    }
+
+    [Fact]
+    public void BuiltInSdksAreAllowed()
+    {
+        var dir = TempFiles.Create(new()
+        {
+            ["App.csproj"] = """<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""",
+            ["policy.yml"] = Policy,
+        });
+        var report = ApprovedLibraries.Run([Path.Combine(dir, "App.csproj")], null, Path.Combine(dir, "policy.yml"), Today);
+        Assert.Equal("HYVAKSYTTY", report.Result);
+    }
+
+    [Fact]
+    public void ProjectThatMsBuildCannotEvaluateIsAnError()
+    {
+        var report = Check("""<PackageReference Include="YamlDotNet" Version="18.1.0" """);
+        Assert.Equal(1, report.ExitCode);
+        Assert.NotNull(report.Error);
+    }
+
+    [Fact]
+    public void DefaultDiscoveryIncludesAllMsBuildFileTypes()
+    {
+        var dir = TempFiles.Create(new()
+        {
+            ["a/A.fsproj"] = "<Project/>",
+            ["b/B.vbproj"] = "<Project/>",
+            ["c/build.proj"] = "<Project/>",
+            ["build/deps.props"] = "<Project/>",
+            ["build/x.targets"] = "<Project/>",
+            ["global.json"] = "{}",
+        });
+        var found = ApprovedLibraries.DefaultProjects(dir).Select(p => Path.GetRelativePath(dir, p).Replace('\\', '/')).ToList();
+        Assert.Equal(["a/A.fsproj", "b/B.vbproj", "build/deps.props", "build/x.targets", "c/build.proj", "global.json"], found);
     }
 
     [Fact]

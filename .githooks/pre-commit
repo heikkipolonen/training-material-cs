@@ -11,11 +11,11 @@ checks() {
 echo "== Tarkasta hyväksytyt kirjastot"
 checks approved
 
-# Lukitustiedostojen pitää vastata projekteja. Lukitussa tilassa restore
-# epäonnistuu (NU1004), jos ne eivät vastaa. Ajetaan, kun riippuvuudet muuttuvat.
-if git diff --cached --name-only | grep -qE '(\.csproj|packages\.lock\.json|Directory\.(Build|Packages)\.(props|targets)|dotnet-tools\.json)$'; then
+# Lukitustiedostot: jokaisella projektilla on lukitustiedosto, lukittu restore onnistuu,
+# eikä restore muuttanut lukitustiedostoja. Ajetaan, kun riippuvuudet muuttuvat.
+if git diff --cached --name-only | grep -qE '\.(csproj|fsproj|vbproj|proj|props|targets)$|(packages\.lock|dotnet-tools|global)\.json$'; then
   echo "== Tarkasta lukitustiedostot"
-  CHECKS_LOCKED=true dotnet restore
+  checks lock
 fi
 
 # Analysaattorit (SAST) ajetaan käännöksen yhteydessä. Tietoturvasäännöt ovat virheitä.

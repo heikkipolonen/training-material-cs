@@ -1,4 +1,5 @@
-// Tarkasta kaikki paketit (myös transitiiviset ja kehitystyökalut) tunnettuja haavoittuvuuksia vasten.
+// Tarkasta ratkaisun kaikkien projektien paketit (myös transitiiviset) tunnettuja haavoittuvuuksia vasten.
+// dotnet tool -työkalut ja Betterleaks eivät ole projekteja, joten niitä tämä ei tarkasta.
 //
 // Käyttää komentoa `dotnet package list --vulnerable --include-transitive --format json`
 // (vaatii restoren). Hyväksytyt poikkeukset luetaan tiedostosta
