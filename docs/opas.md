@@ -11,6 +11,7 @@ Kaikki tarkastukset ovat valmiiksi päällä `main`-haarassa. Repositorion voi k
 | [3](#3-versioiden-lukitus) | 3. Versioiden lukitus | `packages.lock.json`, `Directory.Build.props`, `nuget.config` |
 | [4](#4-tunnetut-haavoittuvuudet-ja-sbom) | 4. Haavoittuvuudet ja SBOM | `tools/Checks` (`vulns`), CycloneDX |
 | [5](#5-oma-koodi-sast-ja-salaisuudet) | 5. SAST ja salaisuudet | .NET-analysaattorit, `tools/Checks` (`secrets`) |
+| [6](#6-kuukausittainen-riskiraportti) | Kuukausikatselmointi | `tools/Checks` (`risk-report`), `azure-pipelines-monthly.yml` |
 
 ## Lähtötilanne
 
@@ -33,6 +34,7 @@ Tarkastukset ovat yhden työkalun komentoja:
 | `dotnet build` | Oman koodin tarkastus (SAST, analysaattorit) |
 | `dotnet CycloneDX src/PaivitaKohteet/PaivitaKohteet.csproj -o artifacts -fn sbom.json -F Json -spv 1.6` | SBOM |
 | `dotnet test` | Tarkastussääntöjen omat testit |
+| `dotnet run --project tools/Checks -- risk-report` | Kuukausittainen riskiraportti (luku 6) |
 
 Jokainen tarkastus kirjoittaa raportin kahdesti, ihmisen luettavana ja koneluettavana: `artifacts/<tarkastus>-report.txt` ja `.json`. Exit-koodi 0 tarkoittaa hyväksyttyä ja 1 hylättyä, kuten Python-versiossa.
 
@@ -322,6 +324,73 @@ Lisää se esimerkkiohjelmaan esim. muodossa `var apiKey = "AAPT...";` ja yritä
 - SAST-työkalu on .NETin omat analysaattorit eikä Bandit. Ne ajetaan käännöksen yhteydessä, joten erillistä työkalua ei tarvita.
 - Salaisuustarkastus on Betterleaks eikä detect-secrets (Python-paketti, jonka ylläpito on hidastunut). Betterleaks toimii mille tahansa kielelle.
 - Betterleaks ei ole NuGet-paketti. Versio ja tarkistussummat on lukittu tiedostoon `tools/secret-scanner.json`, ja asennus hylkää latauksen, jos tarkistussumma ei täsmää.
+
+## 6. Kuukausittainen riskiraportti
+
+Tarkastukset hylkäävät muutoksen heti, kun jokin on vialla. Kuukausikatselmointia varten tarvitaan lisäksi kokonaiskuva: mikä on muuttunut, mitkä poikkeukset ovat päättymässä ja mitä pitää päättää. Sen tekee riskiraportti:
+
+```sh
+dotnet run --project tools/Checks -- risk-report
+```
+
+Raportti kirjoitetaan tiedostoihin `artifacts/risk-report-VVVV-KK.md` (luettava) ja `.json` (sama data koneluettavana). Siinä on:
+
+| Osio | Sisältö |
+| --- | --- |
+| Yhteenveto | Jokaisen alueen määrä ja tila yhdessä taulukossa |
+| Tunnetut haavoittuvuudet | Avoimet haavoittuvuudet (`dotnet package list --vulnerable`) |
+| Poikkeukset | Kirjasto- ja haavoittuvuuspoikkeukset: vanhentunut, päättyy 30 päivän sisällä tai voimassa |
+| Hyväksytyt kirjastot | Jokaisen hyväksynnän ikä. Yli vuoden vanha tai päivämäärätön hyväksyntä kannattaa arvioida uudelleen. |
+| Muutokset edelliseen kuukauteen | Uudet, poistuneet ja versiota vaihtaneet paketit kaikista lukitustiedostoista (myös transitiiviset) |
+| Ohitusmerkinnät | `#pragma warning disable`-, `SuppressMessage`- ja `betterleaks:allow`-merkintöjen määrä nyt ja kuukausi sitten |
+| Tarkastusten tila | Hyväksytyt kirjastot, lukitustiedostot, haavoittuvuudet ja salaisuudet |
+| Päätökset | Tyhjä taulukko, joka täytetään katselmoinnissa: riski, päätös, omistaja, määräpäivä |
+
+Raportti ei hylkää mitään, koska se on päätöksenteon pohja. Se epäonnistuu (exit-koodi 1) vain, jos jokin tarkastus ei onnistunut, esimerkiksi verkkovirheen takia. Silloin virhe näkyy raportin alussa ja osiossa Tarkastusten tila.
+
+Ohitusmerkinnöistä lasketaan vain oikeat merkinnät: rivin alun `#pragma warning disable`, rivin alun `[SuppressMessage(...)]` ja kommenttimerkin perässä oleva `betterleaks:allow`. Dokumentaatio (`*.md`) ja merkinnöistä kertovat kommentit eivät kasvata lukua.
+
+### Vertailu edelliseen kuukauteen
+
+Mitään ei tarvitse tallentaa ajojen välillä: vertailukohta haetaan git-historiasta. Se on viimeisin commit ennen edellisen kuukauden ensimmäistä päivää. Esimerkiksi 1.12. ajettu raportti vertaa tilannetta commitiin, joka oli voimassa 1.11. alkaessa.
+
+Jos repositorio on nuorempi, raportissa lukee `ei vertailukohtaa`. Vertailukohdan voi antaa itse:
+
+```sh
+dotnet run --project tools/Checks -- risk-report --baseline <commit>
+```
+
+Esimerkki tästä repositoriosta, kun vertailukohtana on ensimmäinen commit (testiajurin vaihdon jälkeen VSTest-paketit poistuivat):
+
+#### Yhteenveto
+
+| Alue | Määrä | Tila |
+| --- | --- | --- |
+| Tunnetut haavoittuvuudet | 0 | kunnossa |
+| Vanhentuneet poikkeukset | 0 | kunnossa |
+| Poikkeukset, jotka päättyvät 30 päivän sisällä | 0 | kunnossa |
+| Hyväksynnät, jotka pitää arvioida uudelleen | 0 | kunnossa |
+| Uudet paketit edelliseen kuukauteen | 0 | kunnossa |
+| Ohitusmerkinnät | 0 | ei lisääntynyt |
+| Hylätyt tai epäonnistuneet tarkastukset | 0 | kunnossa |
+
+#### Muutokset edelliseen kuukauteen
+
+Uudet paketit (0): ei ole
+
+Poistuneet paketit (5): microsoft.codecoverage, microsoft.net.test.sdk, microsoft.testplatform.objectmodel, microsoft.testplatform.testhost, xunit.runner.visualstudio
+
+### Ajastettu pipeline
+
+`azure-pipelines-monthly.yml` ajaa raportin kuun ensimmäisenä päivänä klo 6 UTC ja julkaisee sen artifactina `monthly-risk-report`. Se on oma pipelinensa:
+
+1. **Pipelines → New pipeline → Azure Repos Git** → tämä repositorio.
+2. **Existing Azure Pipelines YAML file** → `/azure-pipelines-monthly.yml`.
+3. Tallenna. Ajastus näkyy kohdassa **⋯ → Scheduled runs**.
+
+Pipeline hakee koko git-historian (`fetchDepth: 0`), koska vertailu tarvitsee sitä.
+
+Pipeline-artifactit poistuvat projektin säilytysasetusten mukaan (Project settings → Pipelines → Settings). Liitä raportti katselmoinnin muistioon, jos se pitää säilyttää pidempään.
 
 ## Azure DevOps
 

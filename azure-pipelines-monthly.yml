@@ -1,0 +1,55 @@
+# Kuukausittainen riskiraportti kuukausikatselmointia varten.
+#
+# Luo tästä tiedostosta Azure DevOpsissa OMA pipeline (Pipelines → New pipeline →
+# Existing Azure Pipelines YAML file → /azure-pipelines-monthly.yml). Se ajetaan
+# vain ajastettuna, ei muutoksista eikä PR:istä.
+trigger: none
+pr: none
+
+# Kuun ensimmäisenä päivänä klo 6 UTC main-haarasta. always: true = aja,
+# vaikka koodi ei olisi muuttunut edellisen ajon jälkeen.
+schedules:
+- cron: '0 6 1 * *'
+  displayName: Kuukausittainen riskiraportti
+  branches:
+    include:
+      - main
+  always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  DOTNET_NOLOGO: 'true'
+
+steps:
+# Koko git-historia tarvitaan vertailuun edelliseen kuukauteen.
+- checkout: self
+  clean: true
+  fetchDepth: 0
+
+- task: UseDotNet@2
+  displayName: Käytä .NET SDK:ta tiedostosta global.json
+  inputs:
+    useGlobalJson: true
+
+# Tarkastustyökalu käännetään omilla asetuksillaan, kuten pääpipelinessa.
+- script: dotnet restore tools/Checks --locked-mode && dotnet build tools/Checks --no-restore
+  displayName: Käännä tarkastustyökalu
+
+# Raportti ajaa samat tarkastukset kuin pääpipeline (myös lukitun restoren) ja
+# vertaa tilannetta edelliseen kuukauteen. Löydökset eivät hylkää ajoa, koska
+# raportti on päätöksenteon pohja. Ajo epäonnistuu vain, jos raporttia ei saatu
+# tehtyä (esim. verkkovirhe), jolloin raportti on puutteellinen.
+- script: dotnet run --project tools/Checks --no-build -- risk-report
+  displayName: Luo kuukausiraportti
+
+# Raportti julkaistaan myös epäonnistuneesta ajosta. Artifactit poistuvat
+# projektin säilytysasetusten mukaan: liitä raportti katselmoinnin muistioon.
+- task: PublishPipelineArtifact@1
+  condition: always()
+  displayName: Julkaise kuukausiraportti
+  inputs:
+    targetPath: artifacts
+    artifact: monthly-risk-report

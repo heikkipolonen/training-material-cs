@@ -46,6 +46,7 @@ dotnet run --project src/PaivitaKohteet
 | `dotnet run --project tools/Checks -- secrets` | Versionhallinnassa ei ole salaisuuksia |
 | `dotnet build` | Oman koodin tarkastus (SAST, analysaattorit) |
 | `dotnet test` | Tarkastussääntöjen testit |
+| `dotnet run --project tools/Checks -- risk-report` | Kuukausittainen riskiraportti (`artifacts/risk-report-VVVV-KK.md`) |
 
 ## Repositorion rakenne
 
@@ -59,7 +60,7 @@ dotnet run --project src/PaivitaKohteet
 | `global.json` | .NET SDK -versio ja testiajuri |
 | `dotnet-tools.json` | Paikalliset työkalut (CycloneDX) |
 | `**/packages.lock.json` | Lukitustiedostot: koko riippuvuuspuu versioineen ja hasheineen |
-| `tools/Checks/` | Tarkastustyökalu: `approved`, `lock`, `vulns`, `secrets` |
+| `tools/Checks/` | Tarkastustyökalu: `approved`, `lock`, `vulns`, `secrets`, `risk-report` |
 | `tools/Directory.Build.props` | Tarkastustyökalun omat build-asetukset (eivät tuo juuren asetuksia) |
 | `tools/secret-scanner.json` | Betterleaksin lukittu versio ja tarkistussummat |
 | `.secrets-scanner.toml` | Salaisuustarkastuksen asetukset ja ArcGIS-avaimen sääntö |
@@ -67,10 +68,11 @@ dotnet run --project src/PaivitaKohteet
 | `src/PaivitaKohteet/` | Esimerkki-ArcGIS-ohjelma |
 | `tests/Checks.Tests/` | Tarkastussääntöjen testit (xUnit) |
 | `azure-pipelines.yml` | Pipeline: tarkastukset → SBOM → testit → haavoittuvuudet → auditointievidenssi. Ajetaan myös yöllä. |
+| `azure-pipelines-monthly.yml` | Kuukausittainen riskiraportti (oma ajastettu pipeline) |
 
 ## Oman projektin pohjaksi
 
-1. Kopioi repository (tai sen tiedostot `Directory.Build.props`, `.editorconfig`, `nuget.config`, `global.json`, `dotnet-tools.json`, `policy/`, `tools/`, `tests/`, `.githooks/`, `.secrets-scanner.toml` ja `azure-pipelines.yml`) uuteen projektiin.
+1. Kopioi repository (tai sen tiedostot `Directory.Build.props`, `.editorconfig`, `nuget.config`, `global.json`, `dotnet-tools.json`, `policy/`, `tools/`, `tests/`, `.githooks/`, `.secrets-scanner.toml`, `azure-pipelines.yml` ja `azure-pipelines-monthly.yml`) uuteen projektiin.
 2. Lisää projektisi paketit rekisteriin `policy/approved-libraries.yml`.
 3. Aja `dotnet restore` (luo lukitustiedostot) ja tarkastukset.
 4. Luo Azure DevOpsissa pipeline tiedostosta `azure-pipelines.yml` ja aseta PR-kontrolli (ks. [opas](docs/opas.md#azure-devops)).
