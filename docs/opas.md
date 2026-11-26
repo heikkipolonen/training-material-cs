@@ -1,0 +1,328 @@
+# Opas: DevSecOps-tarkastukset C#-projektissa
+
+Tämä opas näyttää, miten Python-koulutuksen oppitunnit 1–5 toteutuvat C#- ja NuGet-projektissa. Jokainen luku vastaa yhtä oppituntia: mitä tarkastus tekee tässä repositoriossa, miten sen ajaa ja miten se eroaa Python-versiosta.
+
+Kaikki tarkastukset ovat valmiiksi päällä `main`-haarassa. Repositorion voi kopioida oman projektin pohjaksi (ks. [README](../README.md)).
+
+| Luku | Python-oppitunti | Tässä repositoriossa |
+| --- | --- | --- |
+| [1](#1-hyväksytyt-kirjastot) | 1. Hyväksytyt kirjastot | `tools/Checks` (`approved`) |
+| [2](#2-git-hookit) | 2. Git-hookit | `.githooks/` |
+| [3](#3-versioiden-lukitus) | 3. Versioiden lukitus | `packages.lock.json`, `Directory.Build.props`, `nuget.config` |
+| [4](#4-tunnetut-haavoittuvuudet-ja-sbom) | 4. Haavoittuvuudet ja SBOM | `tools/Checks` (`vulns`), CycloneDX |
+| [5](#5-oma-koodi-sast-ja-salaisuudet) | 5. SAST ja salaisuudet | .NET-analysaattorit, `tools/Checks` (`secrets`) |
+
+## Lähtötilanne
+
+Tarvitset .NET SDK 10:n (versio on tiedostossa `global.json`).
+
+```sh
+dotnet restore
+dotnet tool restore
+git config core.hooksPath .githooks
+```
+
+Tarkastukset ovat yhden työkalun komentoja:
+
+| Komento | Tarkastus |
+| --- | --- |
+| `dotnet run --project tools/Checks -- approved` | Paketit ja työkalut ovat hyväksyttyjä |
+| `CHECKS_LOCKED=true dotnet restore` | Lukitustiedostot vastaavat projekteja |
+| `dotnet run --project tools/Checks -- vulns` | Ei tunnettuja haavoittuvuuksia (vaatii verkkoyhteyden) |
+| `dotnet run --project tools/Checks -- secrets` | Ei salaisuuksia |
+| `dotnet build` | Oman koodin tarkastus (SAST, analysaattorit) |
+| `dotnet CycloneDX src/PaivitaKohteet/PaivitaKohteet.csproj -o artifacts -fn sbom.json -F Json -spv 1.6` | SBOM |
+| `dotnet test` | Tarkastussääntöjen omat testit |
+
+Jokainen tarkastus kirjoittaa raportin kahdesti, ihmisen luettavana ja koneluettavana: `artifacts/<tarkastus>-report.txt` ja `.json`. Exit-koodi 0 tarkoittaa hyväksyttyä ja 1 hylättyä, kuten Python-versiossa.
+
+Tarkastustyökalu (`tools/Checks`) on C#:ia, joten C#-kehittäjä ei tarvitse Pythonia.
+
+## Esimerkkiohjelma
+
+`src/PaivitaKohteet` listaa käyttäjän ArcGIS-sisältökohteet, kuten Python-version esimerkkiskripti. Tunnistetiedot luetaan ympäristömuuttujista `ARCGIS_URL` ja `ARCGIS_API_KEY`.
+
+Ohjelma käyttää ArcGIS REST -rajapintaa suoraan (`HttpClient`). ArcGIS Maps SDK for .NET (`Esri.ArcGISRuntime`) toimii vain Windowsissa, Androidissa, iOS:ssä ja MacCatalystissa. macOS-komentoriviohjelmana se kääntyy, mutta kaatuu ajossa virheeseen `MacOS is not supported`, eikä se toimi Linux-pipelinessa. Siksi tuotteella ei ole yhtään NuGet-pakettia, ja hyväksyntäesimerkit käyttävät kehitystyökalujen paketteja.
+
+## 1. Hyväksytyt kirjastot
+
+Rekisteri on samassa muodossa kuin Python-versiossa: `policy/approved-libraries.yml`.
+
+```sh
+dotnet run --project tools/Checks -- approved
+```
+
+```text
+TARKASTUS: ArcGIS C# -projektin hyväksytyt kirjastot
+SUORAT_RIIPPUVUUDET (Directory.Build.props): ei ole
+SUORAT_RIIPPUVUUDET (dotnet-tools.json): cyclonedx@6.3.1
+SUORAT_RIIPPUVUUDET (PaivitaKohteet.csproj): ei ole
+SUORAT_RIIPPUVUUDET (Checks.Tests.csproj): xunit.v3@4.0.2
+SUORAT_RIIPPUVUUDET (Checks.csproj): yamldotnet@18.1.0
+TULOS: HYVAKSYTTY
+```
+
+Kun esimerkkiohjelmaan lisätään hyväksymätön paketti (`Newtonsoft.Json`) ja hyväksytyn paketin versioksi annetaan liukuva versio (`18.*`), tarkastus hylkää muutoksen:
+
+```text
+SUORAT_RIIPPUVUUDET (PaivitaKohteet.csproj): newtonsoft.json@13.0.3, yamldotnet@?
+TULOS: HYLATTY
+TUNTEMATTOMAT_KIRJASTOT: newtonsoft.json
+LUKITSEMATTOMAT_VERSIOT: yamldotnet
+HYVAKSYMATTOMAT_VERSIOT: ei ole
+KAYTETYT_POIKKEUKSET: ei ole
+VANHENTUNEET_POIKKEUKSET: ei ole
+KORJAUSOHJE: Poista riippuvuus tai dokumentoi ja hyväksytä poikkeus (policy/approved-libraries.yml) ennen mergeä. Lukitse versio tarkkaan versioon (Version="X.Y.Z"), ei *, versiovälejä tai MSBuild-muuttujia.
+```
+
+```text
+##vso[task.logissue type=error]Hyväksymätön kirjasto: newtonsoft.json (PaivitaKohteet.csproj)
+##vso[task.logissue type=error]Versiota ei ole lukittu: yamldotnet (PaivitaKohteet.csproj). Käytä tarkkaa versiota X.Y.Z
+```
+
+**Ero Python-versioon**
+
+- NuGet-paketti voi tulla projektiin monesta paikasta: projektitiedostosta, kaikille projekteille yhteisestä `Directory.Build.props`-tiedostosta tai pelkkänä latauksena (`PackageDownload`). Tarkastus lukee kaikki MSBuild-tiedostot ja pakettikohteet (`PackageReference`, `GlobalPackageReference`, `PackageDownload`, `PackageVersion`). Muuten paketin voisi lisätä `Directory.Build.props`iin ohi tarkastuksen.
+- NuGet sallii liukuvat versiot (`18.*`), versiovälit (`[18.0,19.0)`) ja MSBuild-muuttujat (`$(Versio)`). Tarkastus hylkää ne kaikki.
+- Työkalut (`dotnet tool`) ovat oma riippuvuutensa: ne tarkastetaan tiedostosta `dotnet-tools.json`.
+
+## 2. Git-hookit
+
+Hookit ovat kansiossa `.githooks/`, ja ne otetaan käyttöön kerran:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+| Hook | Tarkastukset |
+| --- | --- |
+| `pre-commit` | hyväksytyt kirjastot, lukitustiedostot (vain jos projekti tai lukitustiedosto muuttui), käännös ja analysaattorit, salaisuudet commitoitavasta sisällöstä |
+| `pre-push` | testit, tunnetut haavoittuvuudet |
+
+Kun hyväksymätön paketti lisätään projektiin ja tiedosto commitoidaan, commit pysähtyy:
+
+```text
+== Tarkasta hyväksytyt kirjastot
+TULOS: HYLATTY
+TUNTEMATTOMAT_KIRJASTOT: newtonsoft.json
+```
+
+Kuten Python-versiossa, hookit ovat kehittäjän apuväline, eivät tietoturvakontrolli: ne voi ohittaa (`git commit --no-verify`). Pipeline ajaa samat tarkastukset uudelleen.
+
+**Ero Python-versioon**
+
+- Python-versio käyttää pre-commit-työkalua, joka on Python-paketti. Tässä hookit ovat tavallisia shell-skriptejä, ja Git löytää ne asetuksella `core.hooksPath`. Erillistä työkalua (esim. Husky.Net) ei tarvita.
+- Hook kääntää koodin, koska analysaattorit (SAST) ajetaan käännöksen yhteydessä. Ensimmäinen ajo on hitaampi, sen jälkeen hook kestää muutaman sekunnin.
+- Gitin pitää löytää `dotnet` hookin ympäristössä. Jos .NET on asennettu kotihakemistoon (`~/.dotnet`), lisää se `PATH`iin.
+
+## 3. Versioiden lukitus
+
+NuGetissä lukitus on valmiina, kun se otetaan käyttöön (`Directory.Build.props`):
+
+```xml
+<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+<RestoreLockedMode Condition="'$(TF_BUILD)' == 'True' or '$(CHECKS_LOCKED)' == 'true'">true</RestoreLockedMode>
+```
+
+| Python | NuGet |
+| --- | --- |
+| `requirements.txt` | `*.csproj` (`PackageReference`) |
+| `requirements.lock.txt` | `packages.lock.json` (yksi jokaista projektia kohden) |
+| `--hash=sha256:...` | `"contentHash": "..."` (SHA-512) |
+| `pip install --require-hashes -r requirements.lock.txt` | `dotnet restore` lukitussa tilassa |
+| `python scripts/lock_files.py check` | `CHECKS_LOCKED=true dotnet restore` |
+
+Lukitussa tilassa restore ei muuta lukitustiedostoa. Jos projekti ja lukitustiedosto eivät vastaa toisiaan, restore epäonnistuu. Esimerkiksi kun `YamlDotNet`in versio muutetaan projektissa, mutta lukitustiedostoa ei päivitetä:
+
+```text
+error NU1004: The package reference YamlDotNet version has changed from [18.1.0, ) to [18.0.0, ).
+```
+
+Pipeline asettaa `TF_BUILD`-muuttujan automaattisesti, joten siellä lukittu tila on aina päällä. Lukitustiedosto päivitetään tavallisella `dotnet restore`lla (tai `dotnet add package`), ja muutos katselmoidaan PR:ssä.
+
+### Pakettilähteet: nuget.config
+
+```xml
+<packageSources>
+  <clear />
+  <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+</packageSources>
+<packageSourceMapping>
+  <packageSource key="nuget.org">
+    <package pattern="*" />
+  </packageSource>
+</packageSourceMapping>
+```
+
+`<clear/>` poistaa koneen muut pakettilähteet, ja `packageSourceMapping` sallii jokaisen paketin vain nuget.orgista. Tämä estää tilanteen, jossa samanniminen paketti haetaan väärästä lähteestä (dependency confusion).
+
+### Harjoitus: muokattu hash ja käsin lisätty paketti
+
+Muuta jonkin `packages.lock.json`-tiedoston paketin `contentHash`-arvoa ja aja `CHECKS_LOCKED=true dotnet restore`. NuGet tarkistaa paketin hashin lukitustiedostoa vasten ja hylkää sen. Kokeile samoin lisätä lukitustiedostoon käsin uusi paketti. Palauta lopuksi `git checkout -- '*packages.lock.json'`.
+
+**Ero Python-versioon**
+
+- Lukitus ja sen tarkastus ovat NuGetin omia. Erillistä työkalua (uv) tai tarkastusskriptiä ei tarvita.
+- Jokaisella projektilla on oma lukitustiedosto.
+- NuGet-paketit eivät aja koodia asennuksessa (npm:n asennusskriptejä tai Pythonin build-koodia vastaavaa riskiä ei ole).
+- Työkalumanifesti (`dotnet-tools.json`) lukitsee työkalun version, mutta siinä ei ole hashia. Se on tunnettu aukko.
+
+## 4. Tunnetut haavoittuvuudet ja SBOM
+
+```sh
+dotnet run --project tools/Checks -- vulns
+```
+
+```text
+TARKASTUS: Tunnetut haavoittuvuudet
+TULOS: HYVAKSYTTY
+HAAVOITTUVUUDET: ei ole
+KORJAUSOHJE: Ei korjaustarvetta.
+```
+
+Tarkastus käyttää komentoa `dotnet package list --vulnerable --include-transitive`, joka tarkastaa kaikkien projektien kaikki paketit, myös transitiiviset ja kehitystyökalut. Poikkeukset luetaan tiedostosta `policy/vulnerability-exceptions.yml` GHSA-tunnisteella:
+
+```yaml
+vulnerability_exceptions:
+  - id: GHSA-xxxx-xxxx-xxxx
+    ticket: SEC-200
+    approved_by: training-security-team
+    expires: 2026-12-31
+    reason: Korjattua versiota ei voi vielä ottaa käyttöön, koska ...
+```
+
+Poikkeus koskee vain yhtä haavoittuvuutta, ei koko pakettia. Kun päättymispäivä ohitetaan, tarkastus hylkää haavoittuvuuden uudelleen (`VANHENTUNUT_POIKKEUS`), ja yöajo muistuttaa asiasta.
+
+### Harjoitus: haavoittuva paketti
+
+Lisää kehitystyökaluun vanha, haavoittuva versio (esim. `Newtonsoft.Json` 12.0.1) ja hyväksy se rekisterissä. Aja `dotnet restore` ja `vulns`: tarkastus hylkää ja näyttää GHSA-tunnisteen. Kirjaa poikkeus ja aja uudelleen. Vaihda poikkeuksen päättymispäivä menneeseen. Palauta lopuksi muutokset.
+
+Huomaa myös, että jo `dotnet restore` varoittaa haavoittuvuudesta (NuGetAudit, `NU1903`). Varoitus ei hylkää käännöstä, koska hylkäyksestä päättää tarkastus, joka huomioi poikkeukset.
+
+### SBOM
+
+```sh
+dotnet CycloneDX src/PaivitaKohteet/PaivitaKohteet.csproj -o artifacts -fn sbom.json -F Json -spv 1.6
+```
+
+SBOM luodaan vain tuotteen projektista. Esimerkkiohjelma käyttää vain .NETin omia kirjastoja, joten sen SBOM:ssa ei ole yhtään komponenttia. Se on silti hyödyllinen todiste: tuotteessa ei ole kolmannen osapuolen paketteja.
+
+Kun projektissa on paketteja, jokaisella komponentilla on `purl`-tunniste (esim. `pkg:nuget/YamlDotNet@18.1.0`) ja hash kohdassa `hashes`. Tarkastustyökalun oma SBOM näyttää tämän:
+
+```sh
+dotnet CycloneDX tools/Checks/Checks.csproj -o artifacts -fn sbom-checks.json -F Json -spv 1.6
+```
+
+**Ero Python-versioon**
+
+- Haavoittuvuustarkastus on .NETissä valmiina (`dotnet package list --vulnerable`, NuGetAudit). Pythonissa tarvittiin pip-audit ja oma skripti.
+- Tunnisteet ovat GHSA-tunnisteita (GitHub Advisory Database).
+- CycloneDX-työkalu on `dotnet tool`, joka on hyväksytty ja lukittu kuten paketit.
+- Hash on komponentin kohdassa `hashes`, ei kohdassa `externalReferences` kuten Python- ja npm-versioissa.
+
+## 5. Oma koodi: SAST ja salaisuudet
+
+### SAST: .NET-analysaattorit
+
+.NET SDK:ssa on valmiina koodianalysaattorit (Roslyn analyzers). Tässä repositoriossa ne ovat päällä (`Directory.Build.props`), tietoturvasäännöt ovat virheitä (`.editorconfig`) ja kaikki varoitukset ovat virheitä (`TreatWarningsAsErrors`):
+
+```ini
+dotnet_analyzer_diagnostic.category-Security.severity = error
+```
+
+Analysaattorit ajetaan jokaisessa käännöksessä:
+
+```sh
+dotnet build
+```
+
+#### Harjoitus: mitä analysaattorit löytävät
+
+Lisää esimerkkiohjelmaan riskialttiita kohtia yksi kerrallaan ja käännä:
+
+```csharp
+// Komento käyttäjän syötteestä
+Process.Start("sh", $"-c \"ls {hakemisto}\"");
+
+// Varmenteen tarkistus pois päältä
+new HttpClientHandler { ServerCertificateCustomValidationCallback = (_, _, _, _) => true };
+
+// Ulkoisten XML-entiteettien käsittely
+new XmlDocument { XmlResolver = new XmlUrlResolver() };
+
+// Heikko tiiviste
+MD5.HashData(data);
+```
+
+Katso, mitkä niistä pysäyttävät käännöksen ja millä säännöllä (`CA...`). Analysaattorit eivät löydä kaikkea: kuten Python-versiossa, osa riskialttiista kohdista menee läpi. Siksi koodikatselmointi on edelleen tarpeen.
+
+#### Perusteltu poikkeus
+
+Yksittäinen poikkeus merkitään koodiin, ja perustelu kirjoitetaan samaan kohtaan:
+
+```csharp
+[SuppressMessage("Security", "CA5394", Justification = "Satunnaisluku vain testidataan, ei tietoturvakäyttöön.")]
+```
+
+### Salaisuudet: Betterleaks
+
+```sh
+dotnet run --project tools/Checks -- secrets
+```
+
+```text
+TARKASTUS: Salaisuudet
+TARKASTETUT_TIEDOSTOT: 34
+TULOS: HYVAKSYTTY
+SALAISUUDET: ei ole
+KORJAUSOHJE: Ei korjaustarvetta.
+```
+
+Tarkastus käyttää [Betterleaksia](https://github.com/betterleaks/betterleaks) asetuksilla `.secrets-scanner.toml`: oletussäännöt ja oma sääntö ArcGIS-avaimille (`AAPK`/`AAPT` ja vähintään 60 merkkiä, sama kuin Python-versiossa). Sääntö löytää avaimen tavallisesta, verbatim- (`@"..."`) ja interpoloidusta (`$"..."`) merkkijonosta.
+
+Ilman argumentteja tarkastus käy läpi kaikki versionhallinnassa olevat tiedostot. Commit-hookissa (`--staged`) se tarkastaa commitoitavan sisällön eli sen, mitä `git add` lisäsi, ei työkopiota. Raportissa ei ole itse salaisuutta, vain sääntö, tiedosto ja rivi.
+
+#### Harjoitus: API-avain koodissa
+
+Luo avaimen näköinen merkkijono (ei oikeaa avainta), esim. PowerShellissä:
+
+```powershell
+"AAPT" + [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(54)).Replace('+','-').Replace('/','_').TrimEnd('=')
+```
+
+Lisää se esimerkkiohjelmaan esim. muodossa `var apiKey = "AAPT...";` ja yritä commitoida. Commit pysähtyy, ja hook näyttää tiedoston ja rivin sekä säännön `arcgis-api-key`. Palauta tiedosto lopuksi.
+
+**Ero Python-versioon**
+
+- SAST-työkalu on .NETin omat analysaattorit eikä Bandit. Ne ajetaan käännöksen yhteydessä, joten erillistä työkalua ei tarvita.
+- Salaisuustarkastus on Betterleaks eikä detect-secrets (Python-paketti, jonka ylläpito on hidastunut). Betterleaks toimii mille tahansa kielelle.
+- Betterleaks ei ole NuGet-paketti. Versio ja tarkistussummat on lukittu tiedostoon `tools/secret-scanner.json`, ja asennus hylkää latauksen, jos tarkistussumma ei täsmää.
+
+## Azure DevOps
+
+`azure-pipelines.yml` ajaa samat tarkastukset samassa järjestyksessä kuin Python-version pipeline:
+
+1. `dotnet restore` (lukitussa tilassa) ja `dotnet tool restore`
+2. hyväksytyt kirjastot → salaisuudet → käännös ja analysaattorit
+3. SBOM
+4. tarkastussääntöjen testit (JUnit-raportti)
+5. tunnetut haavoittuvuudet
+6. auditointievidenssi (`approved-libraries-audit-evidence`): raportit, SBOM ja lukitustiedostot
+
+Pipeline ajetaan myös joka yö kello 3 UTC (`schedules`).
+
+PR-kontrolli asetetaan kuten Python-versiossa:
+
+1. **Repos → Branches** → `main` → **Branch policies**.
+2. Lisää pipeline pakolliseksi **Build validation** -kontrolliksi.
+3. Vaadi vähintään yksi ihmiskatselmoija.
+4. Lisää **Automatically included reviewers** -sääntö poluille `/policy/*`, `/tools/*`, `/.githooks/*`, `/azure-pipelines.yml`, `/Directory.Build.props`, `/nuget.config` ja `/global.json`, ja aseta katselmoija pakolliseksi.
+
+## Mitä tämä ei ratkaise
+
+- Ihminen hyväksyy vain suorat riippuvuudet. Transitiiviset riippuvuudet ovat lukittuja ja tarkastettuja, mutta niitä ei hyväksytä yksitellen.
+- Haavoittuvuustarkastus löytää vain julkisesti raportoidut haavoittuvuudet, ei uutta haitallista koodia.
+- SAST ja salaisuustarkastus löytävät vain tunnettuja malleja.
+- Salaisuustarkastus ei katso git-historiaa.
+- Keskitettyä paketinhallintaa (Central Package Management) ei tueta.
+- Lisenssejä ei tarkasteta.
