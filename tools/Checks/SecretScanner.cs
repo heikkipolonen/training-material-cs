@@ -92,4 +92,30 @@ public static class SecretScanner
         }
         return binary;
     }
+
+    /// <summary>
+    /// Komento install-secret-scanner: asenna Betterleaks kansioon .tools/ ja tulosta sen polku.
+    /// --archive &lt;tiedosto&gt; käyttää itse ladattua tiedostoa (esim. kun github.com on estetty);
+    /// tarkistussumma tarkistetaan silti.
+    /// </summary>
+    public static async Task<int> Execute(CommandArgs args)
+    {
+        var archive = args.Options.GetValueOrDefault("archive");
+        Func<string, Task<byte[]>> download = archive is null ? Download : _ => File.ReadAllBytesAsync(archive);
+        try
+        {
+            var binary = await Install(
+                args.Options.GetValueOrDefault("manifest") ?? Path.Combine("tools", "secret-scanner.json"),
+                args.Options.GetValueOrDefault("tools-dir") ?? ".tools",
+                CurrentPlatform(),
+                download).ConfigureAwait(false);
+            Console.WriteLine(binary);
+            return 0;
+        }
+        catch (Exception error) when (error is InvalidDataException or IOException or HttpRequestException or PlatformNotSupportedException)
+        {
+            await Console.Error.WriteLineAsync(error.Message).ConfigureAwait(false);
+            return 1;
+        }
+    }
 }

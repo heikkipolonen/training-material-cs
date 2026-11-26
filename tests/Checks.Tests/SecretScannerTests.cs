@@ -66,4 +66,17 @@ public class SecretScannerTests
             SecretScanner.Install(Manifest(new string('0', 64)), Path.GetTempPath(), "sparc-solaris", _ => Task.FromResult(Array.Empty<byte>())));
         Assert.Contains("sparc-solaris", error.Message);
     }
+
+    [Fact]
+    public async Task InstallCommandVerifiesALocalArchiveAndRefusesAWrongOne()
+    {
+        var dir = Directory.CreateTempSubdirectory("arkisto-").FullName;
+        var archive = Path.Combine(dir, "vaara.tar.gz");
+        await File.WriteAllBytesAsync(archive, FakeArchive(), TestContext.Current.CancellationToken);
+        var tools = Path.Combine(dir, "tools");
+        var exitCode = await SecretScanner.Execute(CommandArgs.Parse([
+            "--archive", archive, "--tools-dir", tools, "--manifest", Path.Combine(RepoRoot.Path, "tools", "secret-scanner.json")]));
+        Assert.Equal(1, exitCode);
+        Assert.False(Directory.Exists(Path.Combine(tools, "betterleaks-1.10.0")));
+    }
 }

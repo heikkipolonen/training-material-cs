@@ -26,7 +26,10 @@ Vaatii .NET SDK 10:n (`global.json`).
 dotnet restore
 dotnet tool restore
 git config core.hooksPath .githooks
+dotnet run --project tools/Checks -- install-secret-scanner
 ```
+
+Viimeinen komento lataa salaisuustarkastimen (Betterleaks) GitHubista kansioon `.tools/` ja tarkistaa sen tarkistussumman. Tarkastukset tekevät tämän itse ensimmäisellä kerralla, mutta erillinen asennus näyttää heti, toimiiko lataus. Jos github.com on estetty, katso [opas, luku 5](docs/opas.md#betterleaksin-asennus).
 
 Esimerkkiohjelma lukee tunnistetiedot ympäristömuuttujista:
 
@@ -46,6 +49,7 @@ dotnet run --project src/PaivitaKohteet
 | `dotnet run --project tools/Checks -- secrets` | Versionhallinnassa ei ole salaisuuksia |
 | `dotnet build` | Oman koodin tarkastus (SAST, analysaattorit) |
 | `dotnet test` | Tarkastussääntöjen testit |
+| `dotnet run --project tools/Checks -- install-secret-scanner` | Asenna salaisuustarkastin (Betterleaks) kansioon `.tools/` |
 | `dotnet run --project tools/Checks -- risk-report` | Kuukausittainen riskiraportti (`artifacts/risk-report-VVVV-KK.md`) |
 
 ## Repositorion rakenne
@@ -60,7 +64,7 @@ dotnet run --project src/PaivitaKohteet
 | `global.json` | .NET SDK -versio ja testiajuri |
 | `dotnet-tools.json` | Paikalliset työkalut (CycloneDX) |
 | `**/packages.lock.json` | Lukitustiedostot: koko riippuvuuspuu versioineen ja hasheineen |
-| `tools/Checks/` | Tarkastustyökalu: `approved`, `lock`, `vulns`, `secrets`, `risk-report` |
+| `tools/Checks/` | Tarkastustyökalu: `approved`, `lock`, `vulns`, `secrets`, `risk-report`, `install-secret-scanner` |
 | `tools/Directory.Build.props` | Tarkastustyökalun omat build-asetukset (eivät tuo juuren asetuksia) |
 | `tools/secret-scanner.json` | Betterleaksin lukittu versio ja tarkistussummat |
 | `.secrets-scanner.toml` | Salaisuustarkastuksen asetukset ja ArcGIS-avaimen sääntö |
