@@ -28,6 +28,10 @@ public static class Reports
         File.WriteAllText(Path.Combine(outputDir, $"{basename}.json"), JsonSerializer.Serialize(data, JsonOptions) + "\n");
     }
 
+    /// <summary>Kirjoita data JSON-tiedostoon samoilla asetuksilla kuin raportit.</summary>
+    public static void WriteJson<T>(string path, T data) =>
+        File.WriteAllText(path, JsonSerializer.Serialize(data, JsonOptions) + "\n");
+
     /// <summary>Lista tekstinä raporttiin: tyhjä lista on "ei ole".</summary>
     public static string List(IEnumerable<string> items)
     {

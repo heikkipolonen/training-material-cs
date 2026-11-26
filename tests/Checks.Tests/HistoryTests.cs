@@ -86,6 +86,19 @@ public class HistoryTests
         Assert.Equal(["other@1.0.0", "other@2.0.0", "yamldotnet@18.1.0"], History.LockPackagesAt(repo, null).Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public void LockPackagesAreReadFromNestedLockFilesAtACommit()
+    {
+        var (repo, _) = RepoWithCommits("2026-10-15T12:00:00Z");
+        File.WriteAllText(Path.Combine(TempDir(repo, "src/A"), "packages.lock.json"), """
+            {"version":1,"dependencies":{"net10.0":{"YamlDotNet":{"type":"Direct","resolved":"18.1.0","contentHash":"x"}}}}
+            """);
+        Git(repo, null, "add", ".");
+        Git(repo, null, "commit", "-q", "-m", "lukitus");
+        var head = Git(repo, null, "rev-parse", "HEAD");
+        Assert.Equal(["yamldotnet@18.1.0"], History.LockPackagesAt(repo, head));
+    }
+
     private static string TempDir(string repo, string relative) => Directory.CreateDirectory(Path.Combine(repo, relative)).FullName;
 
     [Fact]
@@ -115,7 +128,7 @@ public class HistoryTests
     {
         var (repo, _) = RepoWithCommits();
         File.WriteAllText(Path.Combine(repo, "ohje.md"), $"Käytä `{Pragma}` tai `{Suppress}`.\n");
-        File.WriteAllText(Path.Combine(repo, "C.cs"), $"var t = \"kommentilla `betterleaks{":"}allow`\";\n// Älä käytä {Pragma.Replace("#", "")}-merkintää turhaan.\n");
+        File.WriteAllText(Path.Combine(repo, "C.cs"), $"var t = \"kommentilla `betterleaks{":"}allow`\";\n// Älä käytä {Pragma.Replace("#", "")}-merkintää turhaan.\n/// Vain direktiivit, esim. {Suppress}, lasketaan.\n");
         Git(repo, null, "add", ".");
         Assert.All(History.CountSuppressions(repo, null, History.SuppressionMarkers).Values, count => Assert.Equal(0, count));
     }

@@ -133,12 +133,14 @@ public static class LockFiles
         return AzureDevOps.FailureCommands(issues, "Lukitustiedostojen tarkastus hylkäsi muutoksen");
     }
 
+    /// <summary>Aja tarkastus oikealla restorella ja gitillä nykyisessä kansiossa.</summary>
+    public static LockReport RunHere(IEnumerable<string> files) =>
+        Run(files, () => RunProcess("dotnet", "restore", "--locked-mode"), ChangedByRestore);
+
     public static int Execute(CommandArgs args)
     {
         var files = args.Positional.Count > 0 ? args.Positional : ApprovedLibraries.DefaultProjects();
-        var report = Run(files,
-            () => RunProcess("dotnet", "restore", "--locked-mode"),
-            ChangedByRestore);
+        var report = RunHere(files);
         var text = FormatText(report);
         Reports.Write(args.OutputDir, ReportBasename, text, report);
         Console.Write(text);

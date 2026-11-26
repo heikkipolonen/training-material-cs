@@ -17,14 +17,14 @@ public sealed record SuppressionMarker(string Name, string Pattern);
 public static class History
 {
     /// <summary>
-    /// Ohitusmerkinnät. Vain direktiivimuoto lasketaan (rivin alun #pragma, [SuppressMessage(...)]-attribuutti,
+    /// Ohitusmerkinnät. Vain direktiivimuoto lasketaan (rivin alun #pragma, rivin alun SuppressMessage-attribuutti,
     /// kommenttimerkin perässä oleva betterleaks:allow), jotta dokumentaatio, merkinnästä puhuvat kommentit ja
     /// merkkijonot eivät kasvata lukua.
     /// </summary>
     public static IReadOnlyList<SuppressionMarker> SuppressionMarkers { get; } =
     [
         new("#pragma warning disable", "^[[:space:]]*#pragma[[:space:]]+warning[[:space:]]+disable"),
-        new("SuppressMessage", "\\[[[:space:]]*(assembly:[[:space:]]*)?(System\\.Diagnostics\\.CodeAnalysis\\.)?SuppressMessage(Attribute)?[[:space:]]*\\("),
+        new("SuppressMessage", "^[[:space:]]*\\[[[:space:]]*(assembly:[[:space:]]*)?(System\\.Diagnostics\\.CodeAnalysis\\.)?SuppressMessage(Attribute)?[[:space:]]*\\("),
         new("betterleaks:allow", "(#|//|/\\*|<!--)[[:space:]]*betterleaks:allow"),
     ];
 
@@ -72,10 +72,12 @@ public static class History
     /// <summary>Kaikkien versionhallinnan packages.lock.json-tiedostojen paketit muodossa nimi@versio. rev null = työkopio.</summary>
     public static HashSet<string> LockPackagesAt(string repoDir, string? rev)
     {
+        // git ls-tree ei tulkitse polkuja hakulausekkeina, joten tiedostot suodatetaan nimen perusteella.
         var paths = (rev is null
-                ? GitOrThrow(repoDir, "ls-files", "-z", "--", "*packages.lock.json")
-                : GitOrThrow(repoDir, "ls-tree", "-r", "-z", "--name-only", rev, "--", "*packages.lock.json"))
-            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                ? GitOrThrow(repoDir, "ls-files", "-z")
+                : GitOrThrow(repoDir, "ls-tree", "-r", "-z", "--name-only", rev))
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Where(path => path == "packages.lock.json" || path.EndsWith("/packages.lock.json", StringComparison.Ordinal));
         var result = new HashSet<string>(StringComparer.Ordinal);
         foreach (var path in paths)
         {

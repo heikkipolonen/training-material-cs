@@ -3,13 +3,13 @@
 //   dotnet run --project tools/Checks -- <komento> [--azure-devops] [--output-dir artifacts] [polut...]
 //
 // Komennot: approved (hyväksytyt kirjastot), lock (lukitustiedostot), vulns (tunnetut haavoittuvuudet),
-// secrets (salaisuudet). Exit-koodi 0 = hyväksytty, 1 = hylätty.
+// secrets (salaisuudet), risk-report (kuukausiraportti). Exit-koodi 0 = hyväksytty, 1 = hylätty.
 
 using Checks;
 
 if (args.Length == 0)
 {
-    Console.Error.WriteLine("Käyttö: Checks <approved|vulns|secrets> [--azure-devops] [--output-dir <kansio>] [polut...]");
+    Console.Error.WriteLine("Käyttö: Checks <approved|lock|vulns|secrets|risk-report> [--azure-devops] [--output-dir <kansio>] [polut...]");
     return 2;
 }
 
@@ -20,6 +20,7 @@ return args[0] switch
     "lock" => LockFiles.Execute(options),
     "vulns" => Vulnerabilities.Execute(options),
     "secrets" => await Secrets.Execute(options),
+    "risk-report" => await RiskReport.Execute(options),
     _ => Unknown(args[0]),
 };
 

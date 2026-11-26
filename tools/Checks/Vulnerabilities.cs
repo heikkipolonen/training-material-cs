@@ -128,6 +128,10 @@ public static partial class Vulnerabilities
         })];
     }
 
+    /// <summary>Hyväksytyt haavoittuvuuspoikkeukset raporttia varten.</summary>
+    public static IReadOnlyList<ExceptionInfo> ReadExceptions(string path) =>
+        [.. LoadExceptions(path).Select(e => new ExceptionInfo(e.Id, e.Ticket, e.Expires))];
+
     public static VulnReport Run(string exceptionsPath, DateOnly today, Func<string> listVulnerable)
     {
         var report = new VulnReport { PolicyFile = exceptionsPath };
