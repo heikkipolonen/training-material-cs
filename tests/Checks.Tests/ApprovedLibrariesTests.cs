@@ -224,4 +224,17 @@ public class ApprovedLibrariesTests
         Assert.Contains("Directory.Build.props", found);
         Assert.Contains("src/App/App.csproj", found);
     }
+
+    [Fact]
+    public void DefaultDiscoveryIncludesToolManifestsInBothLocations()
+    {
+        var dir = TempFiles.Create(new()
+        {
+            ["dotnet-tools.json"] = "{}",
+            [".config/dotnet-tools.json"] = "{}",
+        });
+        var found = ApprovedLibraries.DefaultProjects(dir).Select(p => Path.GetRelativePath(dir, p).Replace('\\', '/'));
+        Assert.Contains("dotnet-tools.json", found);
+        Assert.Contains(".config/dotnet-tools.json", found);
+    }
 }
