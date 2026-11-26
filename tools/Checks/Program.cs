@@ -18,6 +18,7 @@ return args[0] switch
 {
     "approved" => ApprovedLibraries.Execute(options),
     "vulns" => Vulnerabilities.Execute(options),
+    "secrets" => await Secrets.Execute(options),
     _ => Unknown(args[0]),
 };
 

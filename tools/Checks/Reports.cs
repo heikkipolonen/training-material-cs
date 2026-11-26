@@ -87,6 +87,10 @@ public sealed class CommandArgs
             {
                 result.AzureDevOps = true;
             }
+            else if (arg == "--staged")
+            {
+                result.Options["staged"] = "true";
+            }
             else if (arg.StartsWith("--", StringComparison.Ordinal))
             {
                 if (i + 1 >= args.Count)
