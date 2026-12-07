@@ -51,6 +51,7 @@ dotnet run --project src/PaivitaKohteet
 | `dotnet test` | Tarkastussääntöjen testit |
 | `dotnet run --project tools/Checks -- install-secret-scanner` | Asenna salaisuustarkastin (Betterleaks) kansioon `.tools/` |
 | `dotnet run --project tools/Checks -- risk-report` | Kuukausittainen riskiraportti (`artifacts/risk-report-VVVV-KK.md`) |
+| `dotnet run --project tools/Checks -- release-evidence --tag vX.Y.Z` | Julkaisun näyttöpaketti (`artifacts/julkaisu/`, ks. [opas, luku 7](docs/opas.md#7-julkaisu)) |
 
 ## Repositorion rakenne
 
@@ -64,7 +65,7 @@ dotnet run --project src/PaivitaKohteet
 | `global.json` | .NET SDK -versio ja testiajuri |
 | `dotnet-tools.json` | Paikalliset työkalut (CycloneDX) |
 | `**/packages.lock.json` | Lukitustiedostot: koko riippuvuuspuu versioineen ja hasheineen |
-| `tools/Checks/` | Tarkastustyökalu: `approved`, `lock`, `vulns`, `secrets`, `risk-report`, `install-secret-scanner` |
+| `tools/Checks/` | Tarkastustyökalu: `approved`, `lock`, `vulns`, `secrets`, `risk-report`, `release-evidence`, `install-secret-scanner` |
 | `tools/Directory.Build.props` | Tarkastustyökalun omat build-asetukset (eivät tuo juuren asetuksia) |
 | `tools/secret-scanner.json` | Betterleaksin lukittu versio ja tarkistussummat |
 | `.secrets-scanner.toml` | Salaisuustarkastuksen asetukset ja ArcGIS-avaimen sääntö |
@@ -73,6 +74,7 @@ dotnet run --project src/PaivitaKohteet
 | `tests/Checks.Tests/` | Tarkastussääntöjen testit (xUnit) |
 | `azure-pipelines.yml` | Pipeline: tarkastukset → SBOM → testit → haavoittuvuudet → auditointievidenssi. Ajetaan myös yöllä. |
 | `azure-pipelines-monthly.yml` | Kuukausittainen riskiraportti (oma ajastettu pipeline) |
+| `azure-pipelines-release.yml` | Julkaisupipeline: versiotagi → tarkastukset ja näyttöpaketti → hyväksyntä → Azure Artifacts |
 
 ## Oman projektin pohjaksi
 
