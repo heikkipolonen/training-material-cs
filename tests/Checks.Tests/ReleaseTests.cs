@@ -64,6 +64,9 @@ public class ReleaseTests
     [InlineData("refs/heads/main")]
     [InlineData("v1.2.3 ")]
     [InlineData("v1.2.3\n")]
+    [InlineData("v01.2.3")]
+    [InlineData("v1.02.3")]
+    [InlineData("v1.2.03")]
     public void ReleaseTagWithOtherFormIsRejected(string tag) =>
         Assert.Contains("versiotagi", Assert.Throws<ArgumentException>(() => Release.ParseReleaseTag(tag)).Message, StringComparison.Ordinal);
 
@@ -100,6 +103,21 @@ public class ReleaseTests
         Git(repo, "add", ".");
         Git(repo, "commit", "-q", "-m", "sivu");
         Git(repo, "tag", "v1.0.0");
+        Assert.Contains("ei ole haarassa main", Assert.Single(Release.ReleaseProblems(repo, "v1.0.0", "main")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ReleaseIsRejectedWhenTheTaggedCommitCameFromAMergedBranchNotFromMainItself()
+    {
+        var (repo, _) = RepoWithMain(1);
+        Git(repo, "checkout", "-q", "-b", "ominaisuus");
+        File.WriteAllText(Path.Combine(repo, "x.txt"), "keskeneräinen");
+        Git(repo, "add", ".");
+        Git(repo, "commit", "-q", "-m", "välivaihe");
+        Git(repo, "tag", "v1.0.0");
+        Git(repo, "checkout", "-q", "main");
+        Git(repo, "merge", "-q", "--no-ff", "-m", "yhdistä", "ominaisuus");
+        Git(repo, "checkout", "-q", "v1.0.0");
         Assert.Contains("ei ole haarassa main", Assert.Single(Release.ReleaseProblems(repo, "v1.0.0", "main")), StringComparison.Ordinal);
     }
 

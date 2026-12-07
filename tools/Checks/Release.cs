@@ -38,7 +38,7 @@ public static partial class Release
     private const string PolicyDir = "policy";
     private const string SumsFile = "SHA256SUMS";
 
-    [GeneratedRegex(@"^v(\d+\.\d+\.\d+)\z")]
+    [GeneratedRegex(@"^v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))\z")]
     private static partial Regex TagPattern();
 
     private static (int ExitCode, string Output) Git(string repoDir, params string[] args)
@@ -95,7 +95,9 @@ public static partial class Release
         {
             return [$"päähaaraa {mainRef} ei löydy: hae se ennen tarkistusta (git fetch origin main)"];
         }
-        if (!GitOk(repoDir, "merge-base", "--is-ancestor", head, mainRef))
+        // Vain päähaaran omat commitit (--first-parent): yhdistetyn haaran välivaihe ei ole koskaan
+        // ollut päähaaran tila, vaikka se löytyy päähaaran historiasta.
+        if (!GitOrThrow(repoDir, "rev-list", "--first-parent", mainRef).Split('\n').Contains(head))
         {
             var branch = mainRef.StartsWith("origin/", StringComparison.Ordinal) ? mainRef["origin/".Length..] : mainRef;
             return [$"tagattu commit {head[..7]} ei ole haarassa {branch}: julkaise vain päähaarasta"];

@@ -79,19 +79,29 @@ stages:
       displayName: Tarkasta tunnetut haavoittuvuudet
 
     # Versio otetaan tagista (v1.2.3 → 1.2.3). SBOM ja ohjelma saavat saman version.
-    - script: echo "##vso[task.setvariable variable=VERSIO]${BUILD_SOURCEBRANCHNAME#v}"
+    # Tagin nimeä ei liitetä skriptin tekstiin ($(…)-makrona), vaan se luetaan
+    # ympäristömuuttujasta ja tarkistetaan: muuten tagin nimi voisi sisältää komennon.
+    - bash: |
+        set -eu
+        versio="${BUILD_SOURCEBRANCHNAME#v}"
+        if ! [[ "$versio" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+          echo "##vso[task.logissue type=error]Tagi ei ole muotoa vX.Y.Z: $BUILD_SOURCEBRANCHNAME"
+          exit 1
+        fi
+        echo "##vso[task.setvariable variable=VERSIO]$versio"
       displayName: Lue versio tagista
 
-    - script: dotnet CycloneDX src/PaivitaKohteet/PaivitaKohteet.csproj -o artifacts/julkaisu -fn sbom.json -F Json -spv 1.6 -sv "$(VERSIO)"
+    - script: dotnet CycloneDX src/PaivitaKohteet/PaivitaKohteet.csproj -o artifacts/julkaisu -fn sbom.json -F Json -spv 1.6 -sv "$VERSIO"
       displayName: Luo SBOM
 
     # Jaeltava ohjelma. Paketit ovat jo palautettu lukitussa tilassa (lock-tarkastus).
-    - script: dotnet publish src/PaivitaKohteet/PaivitaKohteet.csproj --no-restore -c Release -o artifacts/julkaisu/ohjelma -p:Version="$(VERSIO)"
+    - script: dotnet publish src/PaivitaKohteet/PaivitaKohteet.csproj --no-restore -c Release -o artifacts/julkaisu/ohjelma -p:Version="$VERSIO"
       displayName: Rakenna ohjelma
 
     # Tarkistaa tagin, päähaaran ja tarkastusten tulokset ja kirjoittaa julkaisu.json,
     # muutokset.md, politiikka/ ja SHA256SUMS.
-    - script: dotnet run --project tools/Checks --no-build -- release-evidence --azure-devops --tag "$(Build.SourceBranch)" --output-dir artifacts/julkaisu
+    # Tagi luetaan ympäristömuuttujasta BUILD_SOURCEBRANCH.
+    - script: dotnet run --project tools/Checks --no-build -- release-evidence --azure-devops --output-dir artifacts/julkaisu
       displayName: Kokoa näyttöpaketti
 
     - task: PublishPipelineArtifact@1
@@ -136,12 +146,19 @@ stages:
         deploy:
           steps:
           # Deploy-vaihe lataa artifactit automaattisesti kansioon $(Pipeline.Workspace)/<nimi>.
-          # Tarkistussummat varmistavat, että julkaistaan sama paketti, joka tarkastettiin.
+          # Tarkistussummat varmistavat, että paketti ei muuttunut matkalla (esim. vioittunut).
           - script: sha256sum --check --strict SHA256SUMS
             workingDirectory: $(Pipeline.Workspace)/julkaisu
             displayName: Tarkista tarkistussummat
 
-          - script: echo "##vso[task.setvariable variable=VERSIO]${BUILD_SOURCEBRANCHNAME#v}"
+          - bash: |
+              set -eu
+              versio="${BUILD_SOURCEBRANCHNAME#v}"
+              if ! [[ "$versio" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+                echo "##vso[task.logissue type=error]Tagi ei ole muotoa vX.Y.Z: $BUILD_SOURCEBRANCHNAME"
+                exit 1
+              fi
+              echo "##vso[task.setvariable variable=VERSIO]$versio"
             displayName: Lue versio tagista
 
           # Ohjelma ja näyttöpaketti yhtenä versioituna pakettina. Julkaistua versiota
